@@ -13,9 +13,10 @@ using it incorrectly is difficult.
 cargo check --workspace --locked
 ```
 
-## Read the book locally
+## The Plico Book
 
-To preview [The Plico Book](docs/book/src/SUMMARY.md):
+CI publishes [The Plico Book](https://theinterfold.github.io/plico/) to GitHub Pages after
+checks pass on `main`. To preview the [book source](docs/book/src/SUMMARY.md) locally:
 
 ```sh
 cargo install mdbook --version 0.5.4 --locked
