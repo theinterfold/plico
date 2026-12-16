@@ -16,12 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo check --workspace --locked
-      - name: Install mdBook
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL -o mdbook.tar.gz https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
-          echo '3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  mdbook.tar.gz' | sha256sum --check
-          tar -xzf mdbook.tar.gz mdbook
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: mdbook@0.5.4
       - run: mdbook build docs/book
       - run: mdbook test docs/book
