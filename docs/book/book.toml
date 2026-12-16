@@ -1,0 +1,5 @@
+[book]
+title = "The Plico Book"
+
+[build]
+create-missing = false
