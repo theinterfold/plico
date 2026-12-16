@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/math", "crates/bfv"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-only"
+repository = "https://github.com/theinterfold/plico"
+
+[workspace.dependencies]
+plico-math = { path = "crates/math" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
