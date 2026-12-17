@@ -43,6 +43,18 @@ def dense_product(a, b):
     return _remainder(coefficients, n)
 
 
+def signed_dense_product(a, b):
+    """Translate both inputs into nonnegative digits, then undo the translation."""
+    u, v = -min(a), -min(b)
+    # With S = 1 + ... + X^(n-1), the extra term in (a+uS)(b+vS) is
+    # S*(v*a + u*b + u*v*S). Multiplication by S adds the prefix and
+    # subtracts the wrapped suffix. dense_product checks the shifted bound.
+    shifted = dense_product([x + u for x in a], [y + v for y in b])
+    extra = [v * x + u * y + u * v for x, y in zip(a, b)]
+    total = sum(extra)
+    return [z - (2 * prefix - total) for z, prefix in zip(shifted, itertools.accumulate(extra))]
+
+
 def _remainder(remainder, n):
     # Subtract lead * X**k * (X**n + 1), cancelling the leading term.
     while len(remainder) > n:
@@ -218,6 +230,17 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(dense_product([a, a], [b - 1, b - 1]), [0, 2 * a * (b - 1)])
         with self.assertRaisesRegex(ValueError, "carry"):
             dense_product([a, a], [b, b])
+
+    def test_signed_dense_product(self):
+        # C3 and C6 multiply centered inputs, including two negative operands.
+        for a in itertools.product((-2, 0, 3), repeat=3):
+            for b in itertools.product((-1, 0, 2), repeat=3):
+                self.assertEqual(signed_dense_product(a, b), product(a, b), (a, b))
+        with self.assertRaisesRegex(ValueError, "carry"):
+            signed_dense_product([-(1 << 64), 1], [1, 1 << 64])
+        for a, b in (([], []), ([1], [1, 2])):
+            with self.assertRaises(ValueError):
+                signed_dense_product(a, b)
 
     def test_pinned_bases(self):
         # Label limb i with N + i*T so a permutation changes the answer.
