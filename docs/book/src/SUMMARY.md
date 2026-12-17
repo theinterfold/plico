@@ -1,3 +1,3 @@
 # The Plico Book
 
-- [Hello, world!](hello-world.md)
+- [Introducing Plico](introducing-plico.md)
