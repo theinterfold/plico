@@ -19,8 +19,9 @@ Skip pass-through wrappers and abstractions without a second use.
   apply to tests, benchmarks and experiments.
 
 Write the book alongside the implementation. Add or update the relevant section in the same
-change as the code it explains. Keep proposals in issues. Update an invariant and its check
-together. Record non-obvious tradeoffs and justified exceptions in the
+change as the code it explains. Keep proposals in issues. Update an
+[invariant](docs/architecture/invariants.md) and its check together.
+Record non-obvious tradeoffs and justified exceptions in the
 [decision log](docs/architecture/decisions.md).
 
 Run `cargo check --workspace --locked`. For book changes, run `mdbook build docs/book` and
