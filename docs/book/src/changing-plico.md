@@ -45,3 +45,14 @@ python3 -IBS tests/oracle/arithmetic.py -v
 When you test a new implementation, multiply the same inputs through its public
 interface. With the constant term first, the result must be `[16, 0, 0, 0, 0, 0, 0, 0]`.
 That assertion catches the sign error even if every round trip passes.
+
+## When a coefficient carries
+
+The oracle can multiply two long polynomials by packing each into an integer, one
+128-bit digit per coefficient. For signed inputs it first subtracts each polynomial's
+smallest coefficient from all its coefficients. It undoes both shifts after multiplication.
+
+Try `[m, −m]` and `[−m, m]` with `m = 2⁶³`. After shifting, the polynomials are `2⁶⁴`
+and `2⁶⁴X`. Their product is `2¹²⁸X`. In the packed integer, that coefficient spills
+into the digit for `X²`, changing the answer. `test_signed_dense_carry` checks that
+the oracle rejects this input before multiplying.
