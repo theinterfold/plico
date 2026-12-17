@@ -17,9 +17,19 @@ Interfold supplies randomness and authorization, manages jobs, and generates and
 Neither crate depends on Interfold. See the [design decisions](docs/architecture/decisions.md) and
 [security status](SECURITY.md).
 
+## Checking a change
+
+Use stable Rust and Bash. Put `jq` and the
+[cargo-deny 0.22.3 binary](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3) on `PATH`.
+From the workspace root, check dependencies offline and run Clippy:
+
 ```sh
-cargo check --workspace --locked
+scripts/check-deps.sh
+cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
+
+Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
+before fetching or using them. The automated checks cannot establish authorship.
 
 ## The Plico Book
 

@@ -9,14 +9,40 @@ on:
 permissions:
   contents: read
 
+env:
+  RUSTUP_TOOLCHAIN: stable
+
 jobs:
-  check:
+  dependencies:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo check --workspace --locked
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+      - run: scripts/check-deps.sh
+      - run: scripts/test-deps.sh
+
+  check:
+    needs: dependencies
+    runs-on: ubuntu-latest
+    env:
+      # Enforce the bans even if a crate forgets to inherit the workspace lints.
+      CLIPPY_FLAGS: >-
+        -D warnings -F unsafe_code -F clippy::disallowed_methods
+        -F clippy::disallowed_types -F clippy::disallowed_macros
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets -- $CLIPPY_FLAGS
+      - run: cargo test --workspace --locked --release
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo clippy --workspace --locked --target wasm32-unknown-unknown --lib -- $CLIPPY_FLAGS
+      - run: cargo build --workspace --locked --target wasm32-unknown-unknown
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: mdbook@0.5.4

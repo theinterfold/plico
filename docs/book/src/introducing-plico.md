@@ -33,5 +33,20 @@ only encodes those values for the proof circuit.
   witnesses into circuits, generates and verifies proofs, and manages persistent jobs.
 
 The only dependency in the workspace is `plico-bfv` → `plico-math`.
+Run `scripts/check-deps.sh` before building. It checks declarations, including disabled
+options, then checks each library's native and WASM dependencies and the workspace with
+development dependencies included.
+
+To reproduce a rejection, run `scripts/test-deps.sh`. It creates empty local packages and
+checks that both paths fail even when the last package is imported under an alias:
+
+```text
+plico-bfv → (WASM) fhe → fhe-math → tfhe-ntt
+plico-bfv → (dev) fhe-math → tfhe-ntt
+```
+
+The WASM check must catch the first path on its own. The workspace check also sees the
+development dependency. Each crate uses the root `clippy.toml` so a local configuration
+cannot silently replace the rules for clocks, randomness and environment reads.
 
 [lbfv]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe/src/lbfv/keys/public_key.rs#L25-L37
