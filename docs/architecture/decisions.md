@@ -23,8 +23,10 @@ Each rule is checkable in review.
 ## Decisions
 
 - **D1. The integer equation decides correctness.** Two implementations can share a mistake.
-  Pay for a simple independent calculation in tests. For example, check polynomial products
-  by direct multiplication and folding, even when the transform round trip passes.
+  Derive expected answers independently before implementing an operation. The Python
+  [arithmetic oracle](../../tests/oracle/arithmetic.py) gives us unbounded integers without
+  adding dependencies to either Rust crate. This costs a separate test run and a check that
+  the inputs and expected answers carry over correctly to the operation's Rust tests.
 - **D2. Each operation defines the result it needs.** Both 3 and 17 reduce to 3
   modulo 7. A witness may need the missing quotient in `3 = 17 + 7 × (−2)`. Derive it before
   discarding the product. Ordinary modular multiplication need not pay for it.
