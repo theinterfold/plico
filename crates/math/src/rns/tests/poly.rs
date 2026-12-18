@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
+//! Changing only the right operand from `Coeff` to `Ntt` must fail to compile.
+//!
+//! ```
+//! use plico_math::rns::{Coeff, Ntt, Poly};
+//! fn add(a: &mut Poly<'_, Coeff, &mut [u64]>, b: &Poly<'_, Coeff, &[u64]>) {
+//!     a.try_add_assign(b).unwrap();
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use plico_math::rns::{Coeff, Ntt, Poly};
+//! fn add(a: &mut Poly<'_, Coeff, &mut [u64]>, b: &Poly<'_, Ntt, &[u64]>) {
+//!     a.try_add_assign(b).unwrap();
+//! }
+//! ```
+
 use crate::rns::{Modulus, PolyError, Ring};
 
 const LEFT: [u64; 16] = [16, 0, 0, 0, 0, 0, 0, 15, 14, 0, 0, 0, 0, 0, 0, 13];
@@ -29,7 +45,7 @@ fn addition_reuses_storage_across_independently_restored_rings() {
     assert_eq!(a.ring().degree(), 8);
     assert!(a.ring().moduli() == basis);
     assert_eq!(a.residues(), SUM);
-    assert_eq!(a.into_residues().as_ptr(), ptr);
+    assert_eq!(a.residues().as_ptr(), ptr);
     assert_eq!(dst, SUM);
 }
 
@@ -141,44 +157,6 @@ fn every_sum_matches_integer_arithmetic_at_its_own_modulus() {
     a.try_add_assign(&ring.import_coeffs(&src).unwrap())
         .unwrap();
     assert_eq!(dst, expected);
-}
-
-#[cfg(feature = "alloc")]
-#[test]
-fn owned_import_returns_the_same_buffer_on_success_and_failure() {
-    use alloc::vec::Vec;
-
-    let basis = [17, 97].map(modulus);
-    let ring = Ring::new(8, &basis).unwrap();
-    let mut input = Vec::with_capacity(32);
-    input.extend_from_slice(&LEFT);
-    let ptr = input.as_ptr();
-    let capacity = input.capacity();
-    let mut a = ring.import_coeffs_owned(input).unwrap();
-    assert_eq!(a.residues().as_ptr(), ptr);
-    a.try_add_assign(&ring.import_coeffs(&RIGHT).unwrap())
-        .unwrap();
-    let mut output = a.into_residues();
-    assert_eq!(output, SUM);
-    assert_eq!(output.as_ptr(), ptr);
-    assert_eq!(output.capacity(), capacity);
-
-    output[15] = 97;
-    let mut invalid = SUM;
-    invalid[15] = 97;
-    let rejected = ring.import_coeffs_owned(output).err().unwrap();
-    assert_eq!(rejected.kind, PolyError::NonCanonicalResidue);
-    assert_eq!(alloc::format!("{rejected:?}"), "NonCanonicalResidue");
-    assert_eq!(rejected.residues.as_ptr(), ptr);
-    assert_eq!(rejected.residues.capacity(), capacity);
-    assert_eq!(rejected.residues, invalid);
-
-    let mut short = rejected.residues;
-    short.pop();
-    let rejected = ring.import_coeffs_owned(short).err().unwrap();
-    assert_eq!(rejected.kind, PolyError::WrongLength);
-    assert_eq!(rejected.residues.as_ptr(), ptr);
-    assert_eq!(rejected.residues, SUM[..15]);
 }
 
 #[test]

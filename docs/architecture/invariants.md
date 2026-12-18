@@ -2,7 +2,7 @@
 
 Start with a failing test at the owner's boundary. Removing the check should make it fail
 again. The [scalar tests] and [polynomial tests] cover A1–A3 for the implemented operations.
-The [addition examples] check the distinction between forms in A4. Transform order remains open.
+The polynomial tests also check the distinction between forms in A4. Transform order remains open.
 
 In CI, test invalid calls at compile time and check arithmetic against independent
 calculations. Run tests in debug mode to catch intermediate overflow and in release
@@ -121,9 +121,8 @@ distinct, non-expelled roster members. Plico uses that exact subset for interpol
 C7. Plico rejects any share outside it, including an outsider's valid share and an expelled
 member's share with a previously valid C4 commitment.
 
-[scalar tests]: ../../crates/math/src/rns/tests.rs
-[polynomial tests]: ../../crates/math/src/rns/poly/tests.rs
-[addition examples]: ../../crates/math/src/rns/poly.rs
+[scalar tests]: ../../crates/math/src/rns/tests/rns.rs
+[polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
 [profile]: https://github.com/theinterfold/plico/issues/28
 [evaluator]: https://github.com/theinterfold/plico/issues/34
 [seed]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe/src/bfv/crp.rs#L59-L67

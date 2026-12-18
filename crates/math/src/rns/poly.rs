@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use super::Modulus;
@@ -25,23 +23,7 @@ pub enum PolyError {
     RingMismatch,
 }
 
-/// The product of the rings `(ℤ/qᵢℤ)[X]/(Xⁿ + 1)` in the supplied order.
-///
-/// Each limb can be added independently. Reconstruction modulo the product
-/// requires coprimality; transforms require suitable roots. Neither is assumed.
-///
-/// ```
-/// use plico_math::rns::{Modulus, Ring};
-///
-/// let basis = [Modulus::new(17).unwrap(), Modulus::new(97).unwrap()];
-/// let ring = Ring::new(2, &basis).unwrap();
-/// // 20 + 2X has residues [3, 2] modulo 17 and [20, 2] modulo 97.
-/// let mut dst = [3, 2, 20, 2];
-/// let mut a = ring.import_coeffs_mut(&mut dst).unwrap();
-/// let b = ring.import_coeffs(&[14, 1, 14, 1]).unwrap();
-/// a.try_add_assign(&b).unwrap();
-/// assert_eq!(dst, [0, 3, 34, 3]);
-/// ```
+/// Ordered product of `(ℤ/qᵢℤ)[X]/(Xⁿ + 1)`. Coprimality and NTT roots are unchecked.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Ring<'r> {
     degree: usize,
@@ -54,11 +36,7 @@ pub enum Coeff {}
 /// Evaluations in transform order. There is no raw import for this form.
 pub enum Ntt {}
 
-/// A public polynomial with one flat buffer of canonical residues.
-///
-/// The ring borrows the moduli even when the polynomial owns the buffer.
-/// Only [`Ring`] can import a buffer, as [`Coeff`]. The caller supplies the
-/// intended limb and coefficient order; range checks cannot establish it.
+/// A borrowed view of canonical residues. The caller supplies the correct form and order.
 #[must_use]
 pub struct Poly<'r, Form, Storage> {
     ring: Ring<'r>,
@@ -106,9 +84,7 @@ impl<'r> Ring<'r> {
         self.degree * self.moduli.len()
     }
 
-    /// `8 * degree * moduli.len()` bytes of residues. Account separately for
-    /// the basis, handles, spare capacity and allocator overhead. Import and
-    /// addition need no plan, cache or scratch buffer.
+    /// Residue payload only: `8 * degree * moduli.len()` bytes.
     pub fn byte_len(&self) -> usize {
         self.word_len() * size_of::<u64>()
     }
@@ -119,7 +95,7 @@ impl<'r> Ring<'r> {
         &self,
         residues: &'a [u64],
     ) -> Result<Poly<'r, Coeff, &'a [u64]>, PolyError> {
-        self.import(residues).map_err(|(kind, _)| kind)
+        self.import(residues)
     }
 
     /// Checks the same layout as [`Self::import_coeffs`] and borrows it exclusively.
@@ -127,30 +103,18 @@ impl<'r> Ring<'r> {
         &self,
         residues: &'a mut [u64],
     ) -> Result<Poly<'r, Coeff, &'a mut [u64]>, PolyError> {
-        self.import(residues).map_err(|(kind, _)| kind)
-    }
-
-    /// Checks the same layout as [`Self::import_coeffs`] and takes the caller's
-    /// allocation, returning it unchanged if validation fails. Requires `alloc`.
-    #[cfg(feature = "alloc")]
-    pub fn import_coeffs_owned(
-        &self,
-        residues: Vec<u64>,
-    ) -> Result<Poly<'r, Coeff, Vec<u64>>, OwnedImportError> {
         self.import(residues)
-            .map_err(|(kind, residues)| OwnedImportError { kind, residues })
     }
 
-    // Only the three concrete imports above can supply storage. The validated
-    // slice must stay the same for the lifetime of the polynomial.
-    fn import<S: AsRef<[u64]>>(&self, residues: S) -> Result<Poly<'r, Coeff, S>, (PolyError, S)> {
+    // Keep this private: callers must not be able to swap the validated slice.
+    fn import<S: AsRef<[u64]>>(&self, residues: S) -> Result<Poly<'r, Coeff, S>, PolyError> {
         let slice = residues.as_ref();
         if slice.len() != self.word_len() {
-            return Err((PolyError::WrongLength, residues));
+            return Err(PolyError::WrongLength);
         }
         for (limb, modulus) in slice.chunks_exact(self.degree).zip(self.moduli) {
             if limb.iter().any(|&x| !modulus.is_canonical(x)) {
-                return Err((PolyError::NonCanonicalResidue, residues));
+                return Err(PolyError::NonCanonicalResidue);
             }
         }
         Ok(Poly {
@@ -158,22 +122,6 @@ impl<'r> Ring<'r> {
             residues,
             form: PhantomData,
         })
-    }
-}
-
-/// A rejected owned import. Formatting reports only the error kind.
-#[cfg(feature = "alloc")]
-pub struct OwnedImportError {
-    /// Reason for rejection.
-    pub kind: PolyError,
-    /// Original, unmodified buffer.
-    pub residues: Vec<u64>,
-}
-
-#[cfg(feature = "alloc")]
-impl core::fmt::Debug for OwnedImportError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        self.kind.fmt(f)
     }
 }
 
@@ -187,31 +135,11 @@ impl<'r, S: AsRef<[u64]>> Poly<'r, Coeff, S> {
     pub fn residues(&self) -> &[u64] {
         self.residues.as_ref()
     }
-
-    /// Consumes the polynomial and returns its original storage.
-    pub fn into_residues(self) -> S {
-        self.residues
-    }
 }
 
-impl<S: AsMut<[u64]>> Poly<'_, Coeff, S> {
+impl Poly<'_, Coeff, &mut [u64]> {
     /// Sets `aᵢⱼ = (aᵢⱼ + bᵢⱼ) mod qᵢ` in place. A different degree or
     /// ordered basis returns [`PolyError::RingMismatch`] before any write.
-    ///
-    /// ```
-    /// use plico_math::rns::{Coeff, Ntt, Poly};
-    /// fn add(a: &mut Poly<'_, Coeff, &mut [u64]>, b: &Poly<'_, Coeff, &[u64]>) {
-    ///     a.try_add_assign(b).unwrap();
-    /// }
-    /// ```
-    ///
-    /// Evaluations cannot be added to coefficients:
-    /// ```compile_fail
-    /// use plico_math::rns::{Coeff, Ntt, Poly};
-    /// fn add(a: &mut Poly<'_, Coeff, &mut [u64]>, b: &Poly<'_, Ntt, &[u64]>) {
-    ///     a.try_add_assign(b).unwrap();
-    /// }
-    /// ```
     pub fn try_add_assign(
         &mut self,
         rhs: &Poly<'_, Coeff, impl AsRef<[u64]>>,
@@ -220,7 +148,7 @@ impl<S: AsMut<[u64]>> Poly<'_, Coeff, S> {
             return Err(PolyError::RingMismatch);
         }
         let n = self.ring.degree;
-        let left = self.residues.as_mut().chunks_exact_mut(n);
+        let left = self.residues.chunks_exact_mut(n);
         let right = rhs.residues().chunks_exact(n);
         for ((a, b), modulus) in left.zip(right).zip(self.ring.moduli) {
             for (x, &y) in a.iter_mut().zip(b) {
@@ -230,6 +158,3 @@ impl<S: AsMut<[u64]>> Poly<'_, Coeff, S> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

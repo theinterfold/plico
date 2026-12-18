@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use super::{ModularError::*, Modulus};
+use crate::rns::{ModularError::*, Modulus};
 
 #[test]
 fn unsupported_moduli_are_rejected_before_setup() {

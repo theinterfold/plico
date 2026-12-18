@@ -14,10 +14,10 @@ The [fhe.rs v0.8.0 reference][lbfv] represents polynomial coefficients by their 
 an ordered set of primes. This is a residue number system (RNS). Here **ℓ** counts those primes:
 with six primes, the public key has six rows.
 
-In `plico-math`, a polynomial stores one row of residues per modulus, starting with the
-constant term in each row. The caller supplies the rows in the ring's order. Plico checks
-the length and residue ranges on import. Before adding in place, it checks that the
-degrees and ordered moduli agree. A mismatch leaves the destination unchanged.
+In `plico-math`, a polynomial borrows a flat slice of residues from the caller. Supply
+one row per modulus in the ring's order, with the constant term first in each row.
+Plico checks the length and residue ranges on import. Before adding in place, it checks
+that the degrees and ordered moduli agree. A mismatch leaves the destination unchanged.
 
 ## Why keep the evidence with the operation?
 

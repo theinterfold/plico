@@ -5,8 +5,6 @@ mod poly;
 #[cfg_attr(not(test), expect(dead_code, reason = "For NTT plans (#11)"))]
 mod shoup;
 
-#[cfg(feature = "alloc")]
-pub use poly::OwnedImportError;
 pub use poly::{Coeff, Ntt, Poly, PolyError, Ring};
 
 /// A public input failed a range or compatibility check.
@@ -149,5 +147,8 @@ impl Residue<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, doctest))]
+mod tests {
+    mod poly;
+    mod rns;
+}

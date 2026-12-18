@@ -30,9 +30,9 @@
   half of a product in Barrett and Shoup across the [tested targets][probe].
 - **D9.** Implement [Barrett][barrett] and [Shoup][shoup] locally to keep the reference
   package's [sampling and dispatch dependencies][deps] out of `plico-math`.
-- **D10.** A [ring] borrows the ordered moduli, even when a polynomial owns its buffer.
-  Callers keep the moduli alive and bound the basis length. For small bases, comparing
-  each new modulus with earlier ones keeps duplicate detection allocation-free.
+- **D10.** A [ring] borrows the ordered moduli and each polynomial borrows its residues.
+  Callers bound the basis length. Comparing each new modulus with earlier ones keeps
+  duplicate detection allocation-free.
 - **D11.** Addition works independently in each limb, even for `[9, 15]`. Those residues
   cannot distinguish 0 from 45 modulo 135. Operations that reconstruct an integer must
   check the coprimality they require.
