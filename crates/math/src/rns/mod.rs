@@ -149,6 +149,7 @@ impl Residue<'_> {
 
 #[cfg(any(test, doctest))]
 mod tests {
+    #[doc = include_str!("tests/forms.md")]
     mod poly;
     mod rns;
 }
