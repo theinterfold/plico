@@ -6,8 +6,8 @@
    while `plico-math` checks the arithmetic and its bounds.
 2. The operation that computes a result also produces any required witness so the proof
    adapter only has to encode it.
-3. Interfold supplies authorized inputs and randomness, manages persistent state, and generates
-   and verifies proofs.
+3. The application supplies authorized inputs and randomness, manages persistent state,
+   and generates and verifies proofs.
 4. Reuse a checked commitment only with the immutable value it binds.
 5. Extract a crate only when two consumers need the same code or the code requires isolation.
 
@@ -26,5 +26,14 @@
   the expected bytes for every test vector.
 - **D7.** A digest identifies bytes and a commitment binds a value, but neither authorizes
   decryption.
+- **D8.** Support Rust 1.95.0 for both crates. It provides `carrying_mul` for the high
+  half of a product in Barrett and Shoup across the [tested targets][probe].
+- **D9.** Implement [Barrett][barrett] and [Shoup][shoup] locally to keep the reference
+  package's [sampling and dispatch dependencies][deps] out of `plico-math`.
 
 See the [review rules](../../AGENTS.md) and [invariants with counterexamples](invariants.md).
+
+[barrett]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
+[shoup]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L191-L234
+[deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
+[probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328

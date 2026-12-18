@@ -1,28 +1,26 @@
 # Plico
 
+Plico is a Rust workspace for verifiable threshold ℓ-BFV.
+
 Plico should be small enough to understand, structured enough to audit, and explicit enough that
 using it incorrectly is difficult.
 
-Plico is a Rust workspace for verifiable threshold ℓ-BFV. Its intended consumers are browser
-clients, OpenVM guests and native Ciphernode jobs. Both crates are scaffolds; there is no
-cryptographic API yet.
-
 ## Workspace
 
-- [`plico-math`](crates/math) owns checked arithmetic over polynomial rings.
-- [`plico-bfv`](crates/bfv) depends on `plico-math` and owns each BFV operation together with
-  its mathematical evidence and commitments.
+- [`plico-math`](crates/math) implements checked modular arithmetic for
+  [public inputs only](SECURITY.md).
+- [`plico-bfv`](crates/bfv) is a scaffold for BFV operations, their witnesses and commitments.
 
-Interfold supplies randomness and authorization, manages jobs, and generates and verifies proofs.
-Neither crate depends on Interfold. See the [design decisions](docs/architecture/decisions.md) and
-[security status](SECURITY.md).
+See the [design decisions](docs/architecture/decisions.md) for how the crates fit together.
 
 ## Checking a change
 
-Use stable Rust. From the workspace root, run Clippy:
+Development and CI use [Rust 1.95.0](rust-toolchain.toml). From the workspace root, run:
 
 ```sh
 cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --locked --release
 ```
 
 Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
