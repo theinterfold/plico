@@ -3,6 +3,9 @@
 Keep each change scoped to the agreed task. Hide implementation details behind small interfaces.
 Skip pass-through wrappers and abstractions without a second use.
 
+Base design and toolchain choices on Plico's own requirements. Consumer-specific
+workarounds belong in the consumer or its adapter.
+
 Keep documentation concise. Describe what Plico provides, its limits and what callers must
 supply. Keep details about specific consumers with the relevant integration or test evidence.
 
