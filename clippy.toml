@@ -1,0 +1,16 @@
+# Library inputs come from the caller, including at compile time.
+disallowed-methods = [
+    "std::env::var",
+    "std::env::var_os",
+    "std::env::vars",
+    "std::env::vars_os",
+]
+disallowed-macros = ["std::env", "std::option_env"]
+
+disallowed-types = [
+    { path = "std::time::Instant", reason = "measure elapsed time in the caller" },
+    { path = "std::time::SystemTime", reason = "keep wall time in the caller" },
+    { path = "std::hash::RandomState", reason = "no implicit random seeds" },
+    { path = "std::collections::HashMap", reason = "use BTreeMap for deterministic iteration" },
+    { path = "std::collections::HashSet", reason = "use BTreeSet for deterministic iteration" },
+]
