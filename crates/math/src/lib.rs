@@ -5,5 +5,5 @@
 
 #![no_std]
 
-/// Modular arithmetic for public inputs.
+/// Modular arithmetic and polynomial coefficient addition for public inputs.
 pub mod rns;

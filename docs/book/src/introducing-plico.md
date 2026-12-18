@@ -1,7 +1,9 @@
 # Introducing Plico
 
-Plico is a Rust workspace for verifiable threshold ℓ-BFV. So far, `plico-math` implements
-checked modular arithmetic for public inputs. `plico-bfv` is still a scaffold.
+Plico is a Rust project for verifiable threshold ℓ-BFV. Its goal is to let people verify
+computations on encrypted data while a group shares control over decryption.
+
+Plico is still in development. **Use it only with public inputs.**
 
 ## What ℓ-BFV means here
 
@@ -31,7 +33,5 @@ only encodes those values for the proof circuit.
 - **The application** supplies randomness and decides which keys and inputs are authorized.
   It encodes witnesses for its proof system, generates and verifies proofs, and manages
   persistent state.
-
-The only dependency in the workspace is `plico-bfv` → `plico-math`.
 
 [lbfv]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe/src/lbfv/keys/public_key.rs#L25-L37

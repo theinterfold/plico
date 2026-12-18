@@ -7,8 +7,8 @@ using it incorrectly is difficult.
 
 ## Workspace
 
-- [`plico-math`](crates/math) implements checked modular arithmetic for
-  [public inputs only](SECURITY.md).
+- [`plico-math`](crates/math) supports checked modular arithmetic and in-place polynomial
+  addition on borrowed slices for [public inputs only](SECURITY.md).
 - [`plico-bfv`](crates/bfv) is a scaffold for BFV operations, their witnesses and commitments.
 
 See the [design decisions](docs/architecture/decisions.md) for how the crates fit together.
