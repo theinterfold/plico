@@ -31,9 +31,6 @@ pub struct Residue<'m> {
 impl Modulus {
     /// Prepares reduction for `2 ≤ p < 2⁶²`, including composite moduli.
     /// Returns [`ModularError::InvalidModulus`] outside this interval.
-    // Rust 1.100.0 fails to compile some small products with inlined setup.
-    // OpenVM's pinned compiler handles them and can elide unused divisions (#8).
-    #[cfg_attr(not(target_os = "zkvm"), inline(never))]
     pub fn new(p: u64) -> Result<Self, ModularError> {
         if !(2..(1 << 62)).contains(&p) {
             return Err(ModularError::InvalidModulus);
