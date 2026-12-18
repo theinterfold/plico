@@ -7,8 +7,9 @@ using it incorrectly is difficult.
 
 ## Workspace
 
-- [`plico-math`](crates/math) implements checked modular arithmetic for
-  [public inputs only](SECURITY.md).
+- [`plico-math`](crates/math) checks modular arithmetic and adds polynomials in place for
+  [public inputs only](SECURITY.md). It borrows slices by default. Enable `alloc` to
+  transfer ownership of a coefficient vector.
 - [`plico-bfv`](crates/bfv) is a scaffold for BFV operations, their witnesses and commitments.
 
 See the [design decisions](docs/architecture/decisions.md) for how the crates fit together.
@@ -18,9 +19,10 @@ See the [design decisions](docs/architecture/decisions.md) for how the crates fi
 Development and CI use [Rust 1.95.0](rust-toolchain.toml). From the workspace root, run:
 
 ```sh
-cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo clippy --workspace --locked --all-targets --features plico-math/alloc -- -D warnings
 cargo test --workspace --locked
-cargo test --workspace --locked --release
+cargo test --workspace --locked --features plico-math/alloc
+cargo test --workspace --locked --release --features plico-math/alloc
 ```
 
 Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)

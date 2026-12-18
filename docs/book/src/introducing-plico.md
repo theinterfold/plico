@@ -1,7 +1,8 @@
 # Introducing Plico
 
-Plico is a Rust workspace for verifiable threshold ℓ-BFV. So far, `plico-math` implements
-checked modular arithmetic for public inputs. `plico-bfv` is still a scaffold.
+Plico is a Rust workspace for verifiable threshold ℓ-BFV. So far, `plico-math` supports
+checked modular arithmetic and polynomial addition for public inputs. `plico-bfv` is
+still a scaffold.
 
 ## What ℓ-BFV means here
 
@@ -12,6 +13,11 @@ quorum of parties.
 The [fhe.rs v0.8.0 reference][lbfv] represents polynomial coefficients by their residues modulo
 an ordered set of primes. This is a residue number system (RNS). Here **ℓ** counts those primes:
 with six primes, the public key has six rows.
+
+In `plico-math`, a polynomial stores one row of residues per modulus, starting with the
+constant term in each row. The caller supplies the rows in the ring's order. Plico checks
+the length and residue ranges on import. Before adding in place, it checks that the
+degrees and ordered moduli agree. A mismatch leaves the destination unchanged.
 
 ## Why keep the evidence with the operation?
 

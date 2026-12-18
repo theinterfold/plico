@@ -5,5 +5,9 @@
 
 #![no_std]
 
-/// Modular arithmetic for public inputs.
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+/// Modular arithmetic and polynomial coefficient addition for public inputs.
+/// The `alloc` feature lets a polynomial take ownership of a caller's vector.
 pub mod rns;

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
+mod poly;
+
 #[cfg_attr(not(test), expect(dead_code, reason = "For NTT plans (#11)"))]
 mod shoup;
+
+#[cfg(feature = "alloc")]
+pub use poly::OwnedImportError;
+pub use poly::{Coeff, Ntt, Poly, PolyError, Ring};
 
 /// A public input failed a range or compatibility check.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,10 +21,19 @@ pub enum ModularError {
 }
 
 /// A public modulus in `[2, 2⁶²)`, so `4p` fits in a `u64`.
+/// Equality compares only the numerical modulus.
 pub struct Modulus {
     p: u64,
     reciprocal: u128,
 }
+
+impl PartialEq for Modulus {
+    fn eq(&self, other: &Self) -> bool {
+        self.p == other.p
+    }
+}
+
+impl Eq for Modulus {}
 
 /// A public value in `[0, p)`. Binary operations check modulus equality by
 /// value and return a residue borrowing the left operand's modulus.
@@ -39,9 +54,13 @@ impl Modulus {
         Ok(Self { p, reciprocal })
     }
 
+    fn is_canonical(&self, value: u64) -> bool {
+        value < self.p
+    }
+
     /// Accepts a public value in `[0, p)` or returns [`ModularError::NonCanonicalResidue`].
     pub fn import(&self, value: u64) -> Result<Residue<'_>, ModularError> {
-        if value >= self.p {
+        if !self.is_canonical(value) {
             return Err(ModularError::NonCanonicalResidue);
         }
         Ok(Residue {
@@ -60,26 +79,30 @@ impl Modulus {
 
     // Both estimates give 0 ≤ x − q·p < 2p < 2⁶³, so wrapping modulo 2⁶⁴ preserves it.
     fn finish_product(&self, x_low: u64, q_low: u64) -> Residue<'_> {
-        self.reduce_once(x_low.wrapping_sub(q_low.wrapping_mul(self.p)))
+        Residue {
+            modulus: self,
+            value: self.reduce_once(x_low.wrapping_sub(q_low.wrapping_mul(self.p))),
+        }
     }
 
-    // For canonical a and b, a+b, a+p−b and p−a are all below 2p.
-    fn reduce_once(&self, value: u64) -> Residue<'_> {
-        let value = if value >= self.p {
+    // Both scalar and polynomial addition establish a, b < p, so a+b < 2p < 2⁶³.
+    fn add_canonical(&self, a: u64, b: u64) -> u64 {
+        self.reduce_once(a + b)
+    }
+
+    // For canonical a and b, a+p−b and p−a also fit below 2p.
+    fn reduce_once(&self, value: u64) -> u64 {
+        if value >= self.p {
             value - self.p
         } else {
             value
-        };
-        Residue {
-            modulus: self,
-            value,
         }
     }
 }
 
 impl Residue<'_> {
     fn check_modulus(&self, rhs: &Residue<'_>) -> Result<(), ModularError> {
-        if self.modulus.p != rhs.modulus.p {
+        if self.modulus != rhs.modulus {
             return Err(ModularError::ModulusMismatch);
         }
         Ok(())
@@ -88,14 +111,20 @@ impl Residue<'_> {
     /// Returns `(a + b) mod p` or [`ModularError::ModulusMismatch`].
     pub fn try_add(&self, rhs: &Residue<'_>) -> Result<Self, ModularError> {
         self.check_modulus(rhs)?;
-        Ok(self.modulus.reduce_once(self.value + rhs.value))
+        Ok(Self {
+            value: self.modulus.add_canonical(self.value, rhs.value),
+            ..*self
+        })
     }
 
     /// Returns `(a − b) mod p` or [`ModularError::ModulusMismatch`].
     pub fn try_sub(&self, rhs: &Residue<'_>) -> Result<Self, ModularError> {
         self.check_modulus(rhs)?;
         let difference = self.value + self.modulus.p - rhs.value;
-        Ok(self.modulus.reduce_once(difference))
+        Ok(Self {
+            value: self.modulus.reduce_once(difference),
+            ..*self
+        })
     }
 
     /// Returns `(a · b) mod p` or [`ModularError::ModulusMismatch`].
@@ -108,7 +137,10 @@ impl Residue<'_> {
 
     /// Returns `−a mod p`, preserving zero.
     pub fn negate(&self) -> Self {
-        self.modulus.reduce_once(self.modulus.p - self.value)
+        Self {
+            value: self.modulus.reduce_once(self.modulus.p - self.value),
+            ..*self
+        }
     }
 
     /// Consumes the residue and returns its representative in `[0, p)`.
