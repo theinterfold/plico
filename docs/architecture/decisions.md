@@ -1,45 +1,30 @@
 # Plico: decision log
 
-Plico owns the computation and the mathematical evidence for its result. The caller supplies
-the authorized inputs and randomness, manages persistent state, and produces and verifies proofs.
-
 ## Rules for Plico code
 
-Each rule is checkable in review.
-
-1. **One owner per operation.** Keep the operation, its statement, its witness and its tests
-   together. An adapter may encode the witness; it must not repeat the operation.
-2. **Dependencies point inward.** `plico-math` ← `plico-bfv` ← callers. Math knows about rings
-   and bounds. BFV decides which ring, representative and rounding rule an operation needs.
-3. **Inputs are explicit.** Pass context and randomness in. No clocks, environment reads,
-   hidden entropy or mutable globals.
-4. **Make misuse hard.** Use types to distinguish keys, representations and consumed values.
-   Check runtime facts such as the order of the moduli, even in release builds.
-5. **Keep interfaces small.** Hide storage, scratch and kernel choices. Add a separate crate
-   only for a second consumer or a concrete isolation requirement.
-6. **Test at the owner's boundary.** Start with a failing example. For each new check, show
-   an input that would pass if the check were removed.
+1. `plico-bfv` chooses the ring, integer representative and rounding rule for each operation,
+   while `plico-math` checks the arithmetic and its bounds.
+2. The operation that computes a result also produces any required witness so the proof
+   adapter only has to encode it.
+3. Interfold supplies authorized inputs and randomness, manages persistent state, and generates
+   and verifies proofs.
+4. Reuse a checked commitment only with the immutable value it binds.
+5. Extract a crate only when two consumers need the same code or the code requires isolation.
 
 ## Decisions
 
-- **D1. The integer equation decides correctness.** Two implementations can share a mistake.
-  Pay for a simple independent calculation in tests. For example, check polynomial products
-  by direct multiplication and folding, even when the transform round trip passes.
-- **D2. Each operation defines the result it needs.** Both 3 and 17 reduce to 3
-  modulo 7. A witness may need the missing quotient in `3 = 17 + 7 × (−2)`. Derive it before
-  discarding the product. Ordinary modular multiplication need not pay for it.
-- **D3. Public bounds determine the work.** Choose the algorithm and size the workspace before
-  reading secret coefficients. A smaller plan needs a tighter public bound. Choosing an algorithm
-  based on the largest secret coefficient can leak its magnitude through timing.
-- **D4. Internal representations stay private.** A kernel can reorder its working data if it
-  restores the agreed order at the boundary. If reordering changes the polynomial derived
-  from a public seed, the order is part of the protocol and needs a version change.
-- **D5. Bound live memory.** Prepare a dealer's rows in batches. Each worker owns its scratch
-  and clears secret copies on success and failure. Count queued rows and retained witnesses
-  when deciding how many workers fit.
-- **D6. Implement each commitment transcript once.** Native, browser and guest code share
-  the same coefficient order, packing, domain and output encoding. A target may substitute
-  a faster primitive only if it passes the same known-answer tests on that target.
-- **D7. A binding cannot grant authority.** A digest identifies exact bytes. A commitment
-  binds a mathematical value. Neither establishes who may use it. Reuse a checked commitment
-  only with the immutable value it belongs to. It cannot authorize a second decryption.
+- **D1.** Before implementing an operation, derive its expected results directly from the
+  integer equation that defines it.
+- **D2.** Keep the signed quotient from modular reduction only when a witness requires it.
+- **D3.** Choose the algorithm and workspace size from public bounds before reading any
+  secret coefficients.
+- **D4.** Changing an internal layout requires a new protocol version if it changes canonical
+  output bytes or the polynomial derived from a public seed.
+- **D5.** Size the dealer's batches and worker pool so queued rows, scratch space and retained
+  witnesses fit within one memory budget.
+- **D6.** All targets must share one implementation of each commitment transcript and match
+  the expected bytes for every test vector.
+- **D7.** A digest identifies bytes and a commitment binds a value, but neither authorizes
+  decryption.
+
+See the [review rules](../../AGENTS.md) and [invariants with counterexamples](invariants.md).
