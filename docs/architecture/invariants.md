@@ -1,10 +1,11 @@
 # Plico: invariants
 
-All entries are unverified. Start with a failing test at the owner's boundary. Removing the
-check should make it fail again.
+Start with a failing test at the owner's boundary. Removing the check should make it fail
+again. The [scalar tests] cover part of A2 and A3. The remaining obligations are open.
 
-In CI, test invalid calls at compile time, runtime checks in release builds and arithmetic
-against independent calculations. Review bounds and secret lifetimes by hand.
+In CI, test invalid calls at compile time and check arithmetic against independent
+calculations. Run tests in debug mode to catch intermediate overflow and in release
+mode to check that invalid inputs still fail. Review bounds and secret lifetimes by hand.
 
 Retire an entry when the code and tests express the rule and catch regressions. Update
 references in the same change. Never reuse a retired ID. Keep derivations beside the code
@@ -19,11 +20,13 @@ rounding rule and operand bounds required by each statement.
   before combining operands. At degree 8, accept an independently restored `[17, 97]` and
   reject `[97, 17]` despite the matching shape.
 - **A2. External residues are canonical.** At import require `0 ≤ x < q` before constructing
-  a residue. At `q = 17`, accept 16 and reject 17. Reducing 17 to 0 would admit two encodings.
+  a residue. At `q = 17`, accept 16 and reject 17 and `2³²`. Compare all 64 bits of the
+  modulus: 17 and `2³² + 17` disagree. Apply the same checks when importing a limb.
 - **A3. Every intermediate fits.** Derive widths for products, sums and carries before
   narrowing. For each kernel width, check `(q−1)² mod q = 1` at the largest supported `q`.
   At `q = 4503599637200897`, truncating the product to 64 bits before reduction gives
-  `96636764160000`.
+  `96636764160000`. Dropping the carry between cross-products when reducing `17·(2⁶⁴+1)`
+  modulo 17 leaves 17 after one subtraction.
 - **A4. Transforms respect the ring and evaluation order.** Distinguish coefficients from
   evaluations by type. Compare the transform of `X` with the ordered evaluation points.
   At degree 8 require `X⁷ · X = −1`. A cyclic transform round-trips but gives `+1`.
@@ -42,7 +45,7 @@ rounding rule and operand bounds required by each statement.
 
 - **A8. Public parameters determine the plan.** In both crates, compare kernel choice and
   scratch size for zero and maximal admissible inputs. Review the kernel for secret-dependent
-  fallbacks that the plan cannot reveal.
+  fallbacks that the plan cannot reveal. Only public factors may reach Shoup preparation.
 - **A9. Witnesses satisfy the integer identity.** `plico-bfv` derives result and witness
   together. In `3 = 17 + 7·r`, change `r` from `−2` to `−1`. A check modulo 7 still passes.
 - **A10. Canonical results are reproducible.** Fix inputs and labelled randomness. Reverse
@@ -74,49 +77,50 @@ images of `X` one-to-one in math. In BFV, compare [rows and commitments][rows] f
 seeds. Repeat after any change to the [tables, order or inverse normalization][ntt] or to
 how the sampler consumes random words.
 
-**One deal (A9, A10).** Interfold authenticates contributions and verifies proofs. Plico
-matches each dealer's public key and relinearization rows to the same C2a secret commitment.
+**One deal (A9, A10).** The application authenticates contributions and verifies proofs.
+Plico matches each dealer's public key and relinearization rows to the same C2a secret commitment.
 Use the same `H` ordered contributions for PK, D0, D2 and both share sums. Reject a replaced
 D2 document even if the party IDs match.
 
 **One recipient (A10, A12).** The [key commitment][bindings] omits the owner. Plico checks
-each C3 row's recipient and transport key against the C0 records frozen by Interfold.
+each C3 row's recipient and transport key against the C0 records frozen by the application.
 Change only the recipient: Plico must reject the row before publication. For Small, Plico
 can [reuse the checked key][reuse] across six secret rows and six noise rows. Give each
 row independent coins and clear its private scratch.
 
-**Authorized output (A9, A10).** At [admission], Interfold requires proof of plaintext
+**Authorized output (A9, A10).** At [admission], the application requires proof of plaintext
 bounds on the same `k1` as the encryption proof. The guest recomputes the ordered root,
-applies the pinned selection and rejects changed bytes on reread. Interfold checks the
-receipt against the pinned program image, admitted set, count and all metadata affecting
-selection or evaluation. Change only the image: Interfold must reject the receipt.
+applies the pinned selection and rejects changed bytes on reread. The application checks
+the receipt against the pinned program image, admitted set, count and all metadata affecting
+selection or evaluation. Change only the image: the application must reject the receipt.
 
-Before Interfold reserves a slot for [opening], Plico matches the canonical bytes, digest,
+Before the application reserves a slot for [opening], Plico matches the canonical bytes, digest,
 commitment, version, session, key, roster, domain, output position and execution limits to
 the final authorization. Plico rejects missing authorization or limits outside the profile,
 even for the same ciphertext.
 
 **Complete output (A9, A10).** C6 checks the full share relation and C7 opens a prefix.
 Neither proves a zero plaintext tail. For a complete result, Plico's evaluator checks the
-[output width][width] before publication. Interfold must withhold authorization without
+[output width][width] before publication. The application must withhold authorization without
 evidence for that bound. With 50 coefficients, accept `X²⁴ · X²⁵ = X⁴⁹` and reject
 `X²⁵ · X²⁵ = X⁵⁰`: its first 50 coefficients are all zero.
 
-**One noise slot (A10, A12).** Before private work, Interfold durably pairs slot and target
-one-to-one per member and key. C4 key and noise commitments share a domain. Plico must
+**One noise slot (A10, A12).** Before private work, the application durably pairs slot and
+target one-to-one per member and key. C4 key and noise commitments share a domain. Plico must
 reject a change of role or slot even for identical values. Consume the noise owner before
 C6 workers borrow it. A second use must fail to compile. Failure cannot free the reservation.
 
-**Retries (A10, A12).** Interfold persists publications before sending and replays the
+**Retries (A10, A12).** The application persists publications before sending and replays the
 [exact bytes][retry]. Before a result exists, Plico rechecks bindings on any permitted
 restore. Reject a new target for the slot and a new slot for the target.
 
 **Late quorum (A11).** Count everyone able to recover a share for confidentiality, including
-outsiders and expelled members. After verifying shares, Interfold selects exactly `T+1`
+outsiders and expelled members. After verifying shares, the application selects exactly `T+1`
 distinct, non-expelled roster members. Plico uses that exact subset for interpolation and
 C7. Plico rejects any share outside it, including an outsider's valid share and an expelled
 member's share with a previously valid C4 commitment.
 
+[scalar tests]: ../../crates/math/src/rns/tests.rs
 [profile]: https://github.com/theinterfold/plico/issues/28
 [evaluator]: https://github.com/theinterfold/plico/issues/34
 [seed]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe/src/bfv/crp.rs#L59-L67

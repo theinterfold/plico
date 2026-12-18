@@ -1,8 +1,7 @@
 # Introducing Plico
 
-Plico is a Rust workspace for verifiable threshold ℓ-BFV. Its design connects a browser client
-that encrypts, an OpenVM guest that computes on ciphertexts and a committee of nodes that
-jointly decrypts the result. The two crates are currently scaffolds with no cryptographic API.
+Plico is a Rust workspace for verifiable threshold ℓ-BFV. So far, `plico-math` implements
+checked modular arithmetic for public inputs. `plico-bfv` is still a scaffold.
 
 ## What ℓ-BFV means here
 
@@ -29,8 +28,9 @@ only encodes those values for the proof circuit.
   calculation uses.
 - **`plico-bfv`** uses that arithmetic to define BFV operations, the evidence they require and
   commitments to the values a verifier checks.
-- **Interfold** supplies randomness and decides which keys and inputs are authorized. It maps
-  witnesses into circuits, generates and verifies proofs, and manages persistent jobs.
+- **The application** supplies randomness and decides which keys and inputs are authorized.
+  It encodes witnesses for its proof system, generates and verifies proofs, and manages
+  persistent state.
 
 The only dependency in the workspace is `plico-bfv` → `plico-math`.
 
