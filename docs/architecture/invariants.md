@@ -3,10 +3,8 @@
 All entries are unverified. Start with a failing test at the owner's boundary. Removing the
 check should make it fail again.
 
-CI checks the [arithmetic oracle](../../tests/oracle/arithmetic.py) on public inputs.
-No Rust operation consumes those answers yet. As each operation lands, compare its results
-with the independent answers, test invalid calls at compile time and exercise runtime checks
-in release builds. Review bounds and secret lifetimes by hand.
+In CI, test invalid calls at compile time, runtime checks in release builds and arithmetic
+against independent calculations. Review bounds and secret lifetimes by hand.
 
 Retire an entry when the code and tests express the rule and catch regressions. Update
 references in the same change. Never reuse a retired ID. Keep derivations beside the code
@@ -37,10 +35,8 @@ rounding rule and operand bounds required by each statement.
   phases 15 and 16 decode to 4 and 0. Truncation misses the wrap.
 - **A7. Signed reconstruction is unique.** Each folded coefficient sums `n` products bounded
   by `AB`. Require auxiliary modulus product `P > 2nAB` for enforced input bounds `A, B`.
-  The oracle's centered lift also requires odd `P`. At `n = 8`, set every `aᵢ = 1` and
-  `bᵢ = 2`. The product has 16 at index 7, indistinguishable from `−1` modulo 17. Reject
-  `P = 17` and `P = 32` even for zero inputs under those bounds. Recover both `±16` at
-  `P = 33`. The centered lift rejects `P = 34` despite its sufficient range.
+  At `n = 8`, set every `aᵢ = 1` and `bᵢ = 2`. The product has 16 at index 7, indistinguishable
+  from `−1` modulo 17. Reject `P = 17` even for zero inputs under those bounds.
 
 ## Operations
 

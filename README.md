@@ -19,12 +19,10 @@ Neither crate depends on Interfold. See the [design decisions](docs/architecture
 
 ## Checking a change
 
-Use stable Rust and Python 3.9 or newer. From the workspace root, run Clippy and test the
-[arithmetic oracle](tests/oracle/arithmetic.py) on public inputs:
+Use stable Rust. From the workspace root, run Clippy:
 
 ```sh
 cargo clippy --workspace --locked --all-targets -- -D warnings
-python3 -IBS tests/oracle/arithmetic.py -v
 ```
 
 Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)

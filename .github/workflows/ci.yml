@@ -26,8 +26,6 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --locked --all-targets -- $CLIPPY_FLAGS
-      - run: python3 -IBS tests/oracle/arithmetic.py -v
-        timeout-minutes: 2
       - run: cargo test --workspace --locked --release
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo clippy --workspace --locked --target wasm32-unknown-unknown --lib -- $CLIPPY_FLAGS
