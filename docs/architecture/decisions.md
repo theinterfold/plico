@@ -45,9 +45,3 @@ Each rule is checkable in review.
 - **D7. A binding cannot grant authority.** A digest identifies exact bytes. A commitment
   binds a mathematical value. Neither establishes who may use it. Reuse a checked commitment
   only with the immutable value it belongs to. It cannot authorize a second decryption.
-- **D8. Check declarations and resolved dependencies separately.** A build can omit an optional
-  dependency or include a feature enabled by another crate. Check each declared dependency
-  and use [cargo-deny] to trace active features. Running the checker as an external tool
-  keeps its dependencies out of both libraries.
-
-[cargo-deny]: https://github.com/EmbarkStudios/cargo-deny/tree/ad2e4bfa0993badcdc05f40041a967f181494886

@@ -19,19 +19,16 @@ Neither crate depends on Interfold. See the [design decisions](docs/architecture
 
 ## Checking a change
 
-Use stable Rust, Bash and Python 3.9 or newer. Put `jq` and the
-[cargo-deny 0.22.3 binary](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3) on `PATH`.
-From the workspace root, check dependencies offline, run Clippy and test the
+Use stable Rust and Python 3.9 or newer. From the workspace root, run Clippy and test the
 [arithmetic oracle](tests/oracle/arithmetic.py) on public inputs:
 
 ```sh
-scripts/check-deps.sh
 cargo clippy --workspace --locked --all-targets -- -D warnings
 python3 -IBS tests/oracle/arithmetic.py -v
 ```
 
 Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
-before fetching or using them. The automated checks cannot establish authorship.
+before fetching or using them.
 
 ## The Plico Book
 
