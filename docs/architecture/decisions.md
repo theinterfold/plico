@@ -13,8 +13,8 @@
 
 ## Decisions
 
-- **D1.** Use the [Python oracle](../../tests/oracle/arithmetic.py) to derive expected results
-  from each operation's integer equation before implementing it in Rust.
+- **D1.** Before implementing an operation, derive its expected results directly from the
+  integer equation that defines it.
 - **D2.** Keep the signed quotient from modular reduction only when a witness requires it.
 - **D3.** Choose the algorithm and workspace size from public bounds before reading any
   secret coefficients.
