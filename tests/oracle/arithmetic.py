@@ -43,25 +43,6 @@ def dense_product(a, b):
     return _remainder(coefficients, n)
 
 
-def signed_dense_product(a, b):
-    """Shift each minimum to zero, multiply, then undo the shifts.
-
-    We bound every product digit by n * (max(a) - min(a)) * (max(b) - min(b))
-    and require this upper bound to be below 2**128.
-    """
-    n = len(a)
-    if not n or len(b) != n:
-        raise ValueError("expected two polynomials of the same positive length")
-    u, v = -min(a), -min(b)
-    # With S = 1 + ... + X^(n-1), the extra term in (a+uS)(b+vS) is
-    # S*(v*a + u*b + u*v*S). Multiplication by S adds the prefix and
-    # subtracts the wrapped suffix. dense_product checks the shifted bound.
-    shifted = dense_product([x + u for x in a], [y + v for y in b])
-    extra = [v * x + u * y + u * v for x, y in zip(a, b)]
-    total = sum(extra)
-    return [z - (2 * prefix - total) for z, prefix in zip(shifted, itertools.accumulate(extra))]
-
-
 def _remainder(remainder, n):
     # Subtract lead * X**k * (X**n + 1), cancelling the leading term.
     while len(remainder) > n:
@@ -237,30 +218,6 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(dense_product([a, a], [b - 1, b - 1]), [0, 2 * a * (b - 1)])
         with self.assertRaisesRegex(ValueError, "carry"):
             dense_product([a, a], [b, b])
-
-    def test_signed_dense_product(self):
-        # C3 and C6 multiply centered inputs, including two negative operands.
-        for a in itertools.product((-2, 0, 3), repeat=3):
-            for b in itertools.product((-1, 0, 2), repeat=3):
-                self.assertEqual(signed_dense_product(a, b), product(a, b), (a, b))
-
-    def test_signed_dense_carry(self):
-        m = 1 << 63
-        # The shifted bound is 2*m*(2*m - 1), one range increment below 2^128.
-        a, b = [m + 1, 1], [1 - m, m]
-        expected = [1 - m**2 - m, m**2 + 1]
-        self.assertEqual(signed_dense_product(a, b), expected)
-        self.assertEqual(signed_dense_product(b, a), expected)
-        with self.assertRaisesRegex(ValueError, "carry"):
-            signed_dense_product(a, [-m, m])
-        # After shifting, (2*m) * (2*m*X) really carries from X into X^2.
-        with self.assertRaisesRegex(ValueError, "carry"):
-            signed_dense_product([m, -m], [-m, m])
-
-    def test_signed_dense_shape(self):
-        for a, b in (([], []), ([], [1]), ([1], []), ([1], [1, 2])):
-            with self.assertRaisesRegex(ValueError, "same positive length"):
-                signed_dense_product(a, b)
 
     def test_pinned_bases(self):
         # Label limb i with N + i*T so a permutation changes the answer.
