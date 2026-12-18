@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
+//! Changing only the right operand from `Coeff` to `Ntt` must fail to compile.
+//!
+//! ```rust
+//! use plico_math::rns::{self, Poly};
+//! type Left = Poly<'static, rns::Coeff, &'static mut [u64]>;
+//! type Right = Poly<'static, rns::Coeff, &'static [u64]>;
+//! let _: fn(&mut Left, &Right) -> _ = Poly::try_add_assign;
+//! ```
+//!
+//! ```compile_fail
+//! use plico_math::rns::{self, Poly};
+//! type Left = Poly<'static, rns::Coeff, &'static mut [u64]>;
+//! type Right = Poly<'static, rns::Ntt, &'static [u64]>;
+//! let _: fn(&mut Left, &Right) -> _ = Poly::try_add_assign;
+//! ```
+
 use crate::rns::{Modulus, PolyError, Ring};
 
 const LEFT: [u64; 16] = [16, 0, 0, 0, 0, 0, 0, 15, 14, 0, 0, 0, 0, 0, 0, 13];
