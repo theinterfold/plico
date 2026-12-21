@@ -2,69 +2,11 @@
 
 use crate::rns::{ModularError::*, Modulus};
 
-#[test]
-fn unsupported_moduli_are_rejected_before_setup() {
-    for p in [0, 1, 1 << 62, (1 << 62) + 1, u64::MAX] {
-        assert!(matches!(Modulus::new(p), Err(InvalidModulus)));
-    }
-}
-
-#[test]
-fn import_rejects_a_second_encoding_of_zero() {
-    let p = Modulus::new(17).unwrap();
-    assert_eq!(p.import(16).unwrap().into_u64(), 16);
-    for value in [17, 18, 1 << 32, u64::MAX] {
-        assert!(matches!(p.import(value), Err(NonCanonicalResidue)));
-        assert!(matches!(
-            p.prepare_public_multiplier(value),
-            Err(NonCanonicalResidue)
-        ));
-    }
-    assert_eq!(p.reduce(17).into_u64(), 0);
-}
-
-#[test]
-fn equal_moduli_can_be_restored_independently() {
-    let p = Modulus::new(17).unwrap();
-    let restored = Modulus::new(17).unwrap();
-    let a = p.import(16).unwrap();
-    let b = restored.import(3).unwrap();
-    let factor = restored.prepare_public_multiplier(3).unwrap();
-    assert_eq!(a.try_add(&b).unwrap().into_u64(), 2);
-    assert_eq!(a.try_sub(&b).unwrap().into_u64(), 13);
-    assert_eq!(a.try_mul(&b).unwrap().into_u64(), 14);
-    assert_eq!(a.try_mul_shoup(&factor).unwrap().into_u64(), 14);
-}
-
-#[test]
-fn equal_values_in_different_moduli_cannot_mix() {
-    for (p, other) in [(17, 97), (97, 17), (17, (1 << 32) + 17)] {
-        let p = Modulus::new(p).unwrap();
-        let other = Modulus::new(other).unwrap();
-        let a = p.import(16).unwrap();
-        let b = other.import(16).unwrap();
-        let factor = other.prepare_public_multiplier(16).unwrap();
-        assert!(matches!(a.try_add(&b), Err(ModulusMismatch)));
-        assert!(matches!(a.try_sub(&b), Err(ModulusMismatch)));
-        assert!(matches!(a.try_mul(&b), Err(ModulusMismatch)));
-        assert!(matches!(a.try_mul_shoup(&factor), Err(ModulusMismatch)));
-    }
-}
-
-#[test]
-fn multiplication_keeps_the_full_product() {
-    for p in [17, 4_503_599_637_200_897, (1 << 62) - 1] {
-        let modulus = Modulus::new(p).unwrap();
-        let x = modulus.import(p - 1).unwrap();
-        assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
-    }
-}
-
-fn check_arithmetic(p: u64, values: impl IntoIterator<Item = u64> + Clone) {
-    let modulus = Modulus::new(p).unwrap();
-    let remainder = |x: i128| x.rem_euclid(i128::from(p)) as u64;
+fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
+    let modulus = Modulus::new(q).unwrap();
+    let q = i128::from(q);
+    let remainder = |x: i128| x.rem_euclid(q) as u64;
     for b in values.clone() {
-        let factor = modulus.prepare_public_multiplier(b).unwrap();
         let y = modulus.import(b).unwrap();
         let b = i128::from(b);
         assert_eq!(y.negate().into_u64(), remainder(-b));
@@ -73,23 +15,130 @@ fn check_arithmetic(p: u64, values: impl IntoIterator<Item = u64> + Clone) {
             let a = i128::from(a);
             assert_eq!(x.try_add(&y).unwrap().into_u64(), remainder(a + b));
             assert_eq!(x.try_sub(&y).unwrap().into_u64(), remainder(a - b));
+            let k = i128::from(x.estimate_product_quotient(&y));
+            assert!((0..2 * q).contains(&(a * b - k * q)), "a={a}, b={b}, q={q}");
             assert_eq!(x.try_mul(&y).unwrap().into_u64(), remainder(a * b));
-            assert_eq!(
-                x.try_mul_shoup(&factor).unwrap().into_u64(),
-                remainder(a * b)
-            );
         }
+    }
+}
+
+fn check_reduction(q: u64) {
+    let modulus = Modulus::new(q).unwrap();
+    let q = u128::from(q);
+    let boundary = 1_u128 << 64;
+    for x in [
+        0,
+        q - 1,
+        q,
+        q + 1,
+        q * q - 1,
+        q * q,
+        boundary - 1,
+        boundary,
+        boundary + 1,
+        q * (boundary - 1),
+        q * (boundary + 1), // At q = 17, dropping the carry leaves 17 instead of 0.
+        u128::MAX / q * q,
+        u128::MAX,
+    ] {
+        assert_eq!(modulus.reduce(x).into_u64(), (x % q) as u64, "{x} mod {q}");
+    }
+}
+
+#[test]
+fn unsupported_moduli_are_rejected_before_setup() {
+    for q in [0, 1, 1 << 62, (1 << 62) + 1, u64::MAX] {
+        assert!(matches!(Modulus::new(q), Err(InvalidModulus)));
+    }
+}
+
+#[test]
+fn barrett_reciprocal_matches_floor_division() {
+    for exponent in 1..62 {
+        let q = 1_u64 << exponent;
+        let modulus = Modulus::new(q).unwrap();
+        let expected = 1_u128 << (128 - exponent);
+        assert_eq!(modulus.barrett_reciprocal, expected, "q = {q}");
+    }
+
+    // 2¹²⁸ = 4⁶⁴ leaves remainder 4 modulo 6, so 6·floor(2¹²⁸/6) = 2¹²⁸ − 4.
+    let modulus = Modulus::new(6).unwrap();
+    assert_eq!(6 * modulus.barrett_reciprocal, u128::MAX - 3);
+}
+
+#[test]
+fn import_accepts_only_canonical_residues() {
+    let modulus = Modulus::new(17).unwrap();
+    assert_eq!(modulus.import(0).unwrap().into_u64(), 0);
+    assert_eq!(modulus.import(16).unwrap().into_u64(), 16);
+    for value in [17, 18, 1 << 32, u64::MAX] {
+        assert!(matches!(modulus.import(value), Err(NonCanonicalResidue)));
+    }
+    assert_eq!(modulus.reduce(17).into_u64(), 0);
+}
+
+#[test]
+fn binary_operations_accept_independently_restored_equal_moduli() {
+    let modulus = Modulus::new(17).unwrap();
+    let restored = Modulus::new(17).unwrap();
+    let a = modulus.import(16).unwrap();
+    let b = restored.import(3).unwrap();
+    assert_eq!(a.try_add(&b).unwrap().into_u64(), 2);
+    assert_eq!(a.try_sub(&b).unwrap().into_u64(), 13);
+    assert_eq!(a.try_mul(&b).unwrap().into_u64(), 14);
+}
+
+#[test]
+fn equal_values_still_require_the_same_modulus() {
+    for (q, other_q) in [(17, 97), (97, 17), (17, (1 << 32) + 17)] {
+        let modulus = Modulus::new(q).unwrap();
+        let other = Modulus::new(other_q).unwrap();
+        let a = modulus.import(16).unwrap();
+        let b = other.import(16).unwrap();
+        assert!(matches!(a.try_add(&b), Err(ModulusMismatch)));
+        assert!(matches!(a.try_sub(&b), Err(ModulusMismatch)));
+        assert!(matches!(a.try_mul(&b), Err(ModulusMismatch)));
+    }
+}
+
+#[test]
+fn generalized_shoup_can_underestimate_the_quotient_by_one() {
+    // At q = 6, 3·floor(2¹²⁸/6) = 2¹²⁷ − 2. Its high word is 2⁶³ − 1,
+    // so multiplying by 4 estimates 1 instead of the exact quotient 2.
+    let modulus = Modulus::new(6).unwrap();
+    let a = modulus.import(4).unwrap();
+    let b = modulus.import(3).unwrap();
+    assert_eq!(a.estimate_product_quotient(&b), 1);
+    assert_eq!(a.try_mul(&b).unwrap().into_u64(), 0);
+
+    // W = 2⁶⁴ = 4(q+1), so μ = 4W + 16 and floor((q−1)μ/W) = W−5.
+    // The estimate q−3 leaves q+1 because (q−1)² = (q−2)q + 1.
+    let q = (1_u64 << 62) - 1;
+    let modulus = Modulus::new(q).unwrap();
+    let x = modulus.import(q - 1).unwrap();
+    assert_eq!(x.estimate_product_quotient(&x), q - 3);
+    assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
+}
+
+#[test]
+fn squaring_minus_one_gives_one_even_for_wide_products() {
+    for q in [17, 4_503_599_637_200_897, (1 << 62) - 1] {
+        let modulus = Modulus::new(q).unwrap();
+        let x = modulus.import(q - 1).unwrap();
+        let square = u128::from(q - 1) * u128::from(q - 1);
+        assert_eq!(modulus.reduce(square).into_u64(), 1);
+        assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
     }
 }
 
 #[test]
 fn reduction_of_word_products_matches_integer_arithmetic() {
-    for p in 2..=64 {
-        let modulus = Modulus::new(p).unwrap();
-        for a in 0..p {
-            for b in 0..p {
+    for q in 2..=64 {
+        let modulus = Modulus::new(q).unwrap();
+        for a in 0..q {
+            for b in 0..q {
                 let product = a * b;
-                assert_eq!(modulus.reduce(u128::from(product)).into_u64(), product % p);
+                assert_eq!(modulus.reduce(u128::from(product)).into_u64(), product % q);
             }
         }
     }
@@ -97,15 +146,15 @@ fn reduction_of_word_products_matches_integer_arithmetic() {
 
 #[test]
 fn every_pair_of_small_residues_matches_integer_arithmetic() {
-    for p in 2..=64 {
-        check_arithmetic(p, 0..p);
-        check_reduction(p);
+    for q in 2..=64 {
+        check_arithmetic(q, 0..q);
+        check_reduction(q);
     }
 }
 
 #[test]
 fn profile_and_near_limit_moduli_match_integer_arithmetic() {
-    for p in [
+    for q in [
         65_537,
         0x0010_0000_0096_0001,
         0x0010_0000_007e_0001,
@@ -119,30 +168,7 @@ fn profile_and_near_limit_moduli_match_integer_arithmetic() {
         (1 << 62) - 2,
         (1 << 62) - 1,
     ] {
-        check_arithmetic(p, [0, 1, 2, p / 2, p / 2 + 1, p - 2, p - 1]);
-        check_reduction(p);
-    }
-}
-
-fn check_reduction(p: u64) {
-    let modulus = Modulus::new(p).unwrap();
-    let p = u128::from(p);
-    let boundary = 1_u128 << 64;
-    for x in [
-        0,
-        p - 1,
-        p,
-        p + 1,
-        p * p - 1,
-        p * p,
-        boundary - 1,
-        boundary,
-        boundary + 1,
-        p * (boundary - 1),
-        p * (boundary + 1), // At p = 17, dropping the carry leaves 17 instead of 0.
-        u128::MAX / p * p,
-        u128::MAX,
-    ] {
-        assert_eq!(modulus.reduce(x).into_u64(), (x % p) as u64, "{x} mod {p}");
+        check_arithmetic(q, [0, 1, 2, q / 2, q / 2 + 1, q - 2, q - 1]);
+        check_reduction(q);
     }
 }

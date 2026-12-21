@@ -2,45 +2,52 @@
 
 ## Rules for Plico code
 
-1. `plico-bfv` chooses the ring, integer representative and rounding rule for each operation,
-   while `plico-math` checks the arithmetic and its bounds.
-2. The operation that computes a result also produces any required witness so the proof
-   adapter only has to encode it.
-3. The application supplies authorized inputs and randomness, manages persistent state,
-   and generates and verifies proofs.
-4. Reuse a checked commitment only with the immutable value it binds.
-5. Extract a crate only when two consumers need the same code or the code requires isolation.
+- **`plico-math`:** Check ring arithmetic and intermediate bounds.
+- **`plico-bfv`:** Choose the ring, lift and rounding rule. Produce each result with
+  any required witness.
+- **Application:** Authorize inputs, supply randomness, persist state, generate and
+  verify proofs. Adapters only encode witnesses.
+
+Reuse a checked commitment only with the immutable value it binds.
+Extract a crate only for isolation or a second consumer.
 
 ## Decisions
 
-- **D1.** Before implementing an operation, derive its expected results directly from the
-  integer equation that defines it.
-- **D2.** Keep the signed quotient from modular reduction only when a witness requires it.
-- **D3.** Choose the algorithm and workspace size from public bounds before reading any
-  secret coefficients.
-- **D4.** Changing an internal layout requires a new protocol version if it changes canonical
-  output bytes or the polynomial derived from a public seed.
-- **D5.** Size the dealer's batches and worker pool so queued rows, scratch space and retained
-  witnesses fit within one memory budget.
-- **D6.** All targets must share one implementation of each commitment transcript and match
-  the expected bytes for every test vector.
-- **D7.** A digest identifies bytes and a commitment binds a value, but neither authorizes
-  decryption.
-- **D8.** Support Rust 1.95.0 for both crates. It provides `carrying_mul` for the high
-  half of a product in Barrett and Shoup across the [tested targets][probe].
-- **D9.** Implement [Barrett][barrett] and [Shoup][shoup] locally to keep the reference
-  package's [sampling and dispatch dependencies][deps] out of `plico-math`.
-- **D10.** A [ring] borrows the ordered moduli and each polynomial borrows its residues.
-  Callers bound the basis length. Comparing each new modulus with earlier ones keeps
-  duplicate detection allocation-free.
-- **D11.** Addition works independently in each limb, even for `[9, 15]`. Those residues
-  cannot distinguish 0 from 45 modulo 135. Operations that reconstruct an integer must
-  check the coprimality they require.
+| ID | Topic | Decision |
+|---|---|---|
+| D1 | Test vectors | Derive expected results from the integer equation before coding. |
+| D2 | Quotients | Retain signed reduction quotients only for witnesses that need them. |
+| D3 | Planning | Select algorithms and workspace sizes from public bounds before reading secrets. |
+| D4 | Versioning | Change the protocol version if a new layout changes canonical bytes or how public seeds map to polynomials. |
+| D5 | Dealer memory | Size batches and workers to fit queued rows, scratch and witnesses in one budget. |
+| D6 | Transcripts | One implementation per commitment transcript. All targets must match the same byte vectors. |
+| D7 | Decryption | Require explicit authorization. A digest identifies bytes; a commitment binds a value. |
+| D8 | Toolchain | Support Rust 1.95.0 in both crates. `carrying_mul` exposes the [high half of a product][probe]. |
+| [D9](#d9-one-reciprocal-per-modulus) | Arithmetic | [Barrett][barrett] for any `u128`; generalized Shoup for canonical residue products. |
+| D10 | [Storage][ring] | Borrow the ordered basis and residues. Callers bound the basis length because allocation-free duplicate checks take quadratic time. |
+| D11 | [Coprimality][addition] | Check it where reconstruction requires it. Addition works over `[9, 15]`, which cannot distinguish `0` from `45`. |
 
-See the [review rules](../../AGENTS.md) and [invariants with counterexamples](invariants.md).
+### D9: one reciprocal per modulus
 
-[barrett]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
-[shoup]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L191-L234
+[`Modulus::reduce`][reduce] and [`Residue::try_mul`][mul] share `μ = ⌊2¹²⁸/q⌋`
+for `2 ≤ q < 2⁶²`. Local code avoids the [sampling and dispatch dependencies][deps]
+of [fhe.rs v0.8.0][reference].
+
+For `b < q`, `b·μ` fits in 128 bits. Computing the Shoup estimate `s = ⌊b·μ/2⁶⁴⌋`
+on demand avoids a factor table and the high half of a 128-by-128-bit product.
+
+**Source:** Mazonka, Thari Moopan and Maniatakos,
+[Exploring Generalization of Shoup Modular Multiplier][shoup] (GLSVLSI 2024),
+Eq. (2). Plico sets both shifts to 64 bits.
+
+[Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
+
+[barrett]: https://doi.org/10.1007/3-540-47721-7_24
+[shoup]: https://doi.org/10.1145/3649476.3660374
+[reference]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
 [deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
 [probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328
+[reduce]: ../../crates/math/src/rns/mod.rs#L68-L83
+[mul]: ../../crates/math/src/rns/mod.rs#L131-L147
 [ring]: ../../crates/math/src/rns/poly.rs
+[addition]: ../../crates/math/src/rns/tests/poly.rs#L72-L81

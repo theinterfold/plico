@@ -23,8 +23,8 @@ const RIGHT: [u64; 16] = [2, 0, 0, 0, 0, 0, 0, 4, 6, 0, 0, 0, 0, 0, 0, 9];
 // The constant and X⁷ terms sum to 18 and 19 (1 and 2 mod 17), then 20 and 22 mod 97.
 const SUM: [u64; 16] = [1, 0, 0, 0, 0, 0, 0, 2, 20, 0, 0, 0, 0, 0, 0, 22];
 
-fn modulus(p: u64) -> Modulus {
-    Modulus::new(p).unwrap()
+fn modulus(q: u64) -> Modulus {
+    Modulus::new(q).unwrap()
 }
 
 #[test]
@@ -136,21 +136,21 @@ fn imports_require_exact_length_and_canonical_residues_in_each_limb() {
 }
 
 #[test]
-fn every_sum_matches_integer_arithmetic_at_its_own_modulus() {
+fn addition_matches_integer_arithmetic_in_each_limb() {
     let moduli = [2, 17, 4_503_599_637_200_897, (1 << 62) - 1];
     let basis = moduli.map(modulus);
     let ring = Ring::new(8, &basis).unwrap();
     let mut dst = [0; 32];
     let mut src = [0; 32];
     let mut expected = [0; 32];
-    for (i, &p) in moduli.iter().enumerate() {
+    for (i, &q) in moduli.iter().enumerate() {
         for j in 0..8 {
-            let k = 8 * i + j;
-            let a = [0, 1, p / 2, p - 1][j % 4];
-            let b = if j < 4 { 1 } else { p - 1 };
-            dst[k] = a;
-            src[k] = b;
-            expected[k] = ((u128::from(a) + u128::from(b)) % u128::from(p)) as u64;
+            let index = 8 * i + j;
+            let a = [0, 1, q / 2, q - 1][j % 4];
+            let b = if j < 4 { 1 } else { q - 1 };
+            dst[index] = a;
+            src[index] = b;
+            expected[index] = ((u128::from(a) + u128::from(b)) % u128::from(q)) as u64;
         }
     }
     let mut a = ring.import_coeffs_mut(&mut dst).unwrap();
@@ -160,7 +160,7 @@ fn every_sum_matches_integer_arithmetic_at_its_own_modulus() {
 }
 
 #[test]
-fn addition_checks_all_64_bits_of_every_modulus() {
+fn addition_checks_the_high_bits_of_each_modulus() {
     let moduli = [17, 97, 113, 193];
     let basis = moduli.map(modulus);
     let ring = Ring::new(1, &basis).unwrap();
