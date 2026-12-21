@@ -11,19 +11,17 @@ for [public inputs only][security]. Callers supply the correct coefficient and l
 | A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. |
 | A3 | Bound sums, products and carries before narrowing. | For canonical `a,b` and quotient estimate `k`, [verify][estimate] `0 ≤ ab − kq < 2q` at full width. |
 | A4 | `Poly::try_add_assign` requires two coefficient polynomials. | [Changing only the right operand][forms] from `Coeff` to `Ntt` fails to compile. |
-| A8 | `Modulus::new` derives the shared reciprocal `⌊2¹²⁸/q⌋` solely from public `q`. | [Check the stored value][reciprocal] directly. At `q = 8`, require `2¹²⁵`. |
 
 ### A3: multiplication and reduction
 
-| Test | Expected | Failure this exposes |
+| Test | Expected | Why check it |
 |---|---|---|
+| [Shared reciprocal][reciprocal], `q = 8` | `μ = ⌊2¹²⁸/q⌋ = 2¹²⁵` | `reduce(8)` returns `0` with either `2¹²⁵` or `2¹²⁵ − 1`. |
 | [Generalized Shoup][shoup-test], `(q−1)²`, `q = 2⁶²−1` | [Mazonka et al., Eq. (2)][shoup]: `k = q−3`, then `q+1 → 1` | A switch to [Barrett][d9] changes `k` to `q−2` but still returns `1`. |
 | [Wide product][wide], `(q−1)²`, `q = 4503599637200897` | `1` | Reducing only the low word gives `96636764160000`. |
 | [Barrett][carry], `17·(2⁶⁴+1) mod 17` | `0` | Dropping the carry between cross-products leaves `17` after correction. |
 
 ## Future requirements
-
-A4 and A8 appear in both sections. Only the checks above are enforced today.
 
 ### Arithmetic
 
@@ -68,8 +66,9 @@ ring and arithmetic ranges.
   Plico binds each dealer’s PK, D0 and D2 to one C2a secret commitment. Use the same `H`
   ordered contributions for all three and both share sums. Reject a substituted D2 even
   with matching party IDs.
-- **Recipient (A10, A12).** The [key commitment][bindings] omits the owner. Before publication,
-  Plico must match each C3 recipient and transport key to the application’s frozen C0 records.
+- **Recipient (A10, A12).** The [key commitment][bindings] omits the owner. Match each C3
+  recipient and transport key to the application’s frozen C0 records. Change only the
+  recipient: Plico must reject the row before publication.
 - **[Key reuse][reuse] (A10, A12).** Small can reuse one checked key for six secret and six
   noise rows. Give each row independent randomness and clear its scratch.
 

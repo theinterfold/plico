@@ -32,8 +32,11 @@ For a polynomial multiplier, check all eight coefficients, constant term first:
 
 ### Barrett: check the stored reciprocal
 
-`Modulus::new` must store `μ = ⌊2¹²⁸/q⌋`. At `q = 8`, `reduce(8)` hides a
-one-unit error in `μ`:
+`Modulus::new` stores `μ = ⌊2¹²⁸/q⌋` so Barrett’s quotient estimate is exact for
+power-of-two moduli. Using `2¹²⁸ − 1` as the numerator also keeps the remainder in
+`[0, 2q)` before correction for both Barrett and generalized Shoup.
+
+At `q = 8`, check `μ` directly. Both choices give `reduce(8) = 0`:
 
 | Numerator | Stored `μ` | `k = ⌊8μ/2¹²⁸⌋` | `8 − 8k` | Result |
 |---|---|---|---|---|
