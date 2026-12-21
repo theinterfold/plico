@@ -1,128 +1,134 @@
 # Plico: invariants
 
-Start with a failing test at the owner's boundary. Removing the check should make it fail
-again. The [scalar tests] and [polynomial tests] cover A1–A3 for the implemented operations.
-The polynomial tests also check the distinction between forms in A4. Transform order remains open.
+## Enforced now
 
-In CI, test invalid calls at compile time and check arithmetic against independent
-calculations. Run tests in debug mode to catch intermediate overflow and in release
-mode to check that invalid inputs still fail. Review bounds and secret lifetimes by hand.
+`plico-math` supports [scalar arithmetic][scalar tests] and [polynomial addition][polynomial tests]
+for [public inputs only][security]. Callers supply the correct coefficient and limb order.
 
-Retire an entry when the code and tests express the rule and catch regressions. Update
-references in the same change. Never reuse a retired ID. Keep derivations beside the code
-that depends on them. Keep obligations that span owners here.
+| ID | Guarantee | Regression check |
+|---|---|---|
+| A1 | Match degree and ordered moduli by value. | At degree 8, accept restored `[17, 97]`. [Reject][mismatch] `[97, 17]` and `[17, 113]` before any write. |
+| A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. |
+| A3 | Bound sums, products and carries before narrowing. | For canonical `a,b` and quotient estimate `k`, [verify][estimate] `0 ≤ ab − kq < 2q` at full width. |
+| A4 | `Poly::try_add_assign` requires two coefficient polynomials. | [Changing only the right operand][forms] from `Coeff` to `Ntt` fails to compile. |
 
-## Arithmetic
+### A3: multiplication and reduction
 
-`plico-math` owns ring operations and their range checks. `plico-bfv` chooses the lift,
-rounding rule and operand bounds required by each statement.
+| Test | Expected | Why check it |
+|---|---|---|
+| [Shared reciprocal][reciprocal], `q = 8` | `μ = ⌊2¹²⁸/q⌋ = 2¹²⁵` | `reduce(8)` returns `0` with either `2¹²⁵` or `2¹²⁵ − 1`. |
+| [Generalized Shoup][shoup-test], `(q−1)²`, `q = 2⁶²−1` | [Mazonka et al., Eq. (2)][shoup]: `k = q−3`, then `q+1 → 1` | A switch to [Barrett][d9] changes `k` to `q−2` but still returns `1`. |
+| [Wide product][wide], `(q−1)²`, `q = 4503599637200897` | `1` | Reducing only the low word gives `96636764160000`. |
+| [Barrett][carry], `17·(2⁶⁴+1) mod 17` | `0` | Dropping the carry between cross-products leaves `17` after correction. |
 
-- **A1. One ring per polynomial.** Check the validated degree and ordered basis by value
-  before combining operands. At degree 8, accept an independently restored `[17, 97]` and
-  reject `[97, 17]` despite the matching shape. Reject `[17, 113]` before writing the first limb.
-- **A2. External residues are canonical.** At import require `0 ≤ x < q` before constructing
-  a residue. At `q = 17`, accept 16 and reject 17 and `2³²`. Compare all 64 bits of the
-  modulus: 17 and `2³² + 17` disagree. Apply the same checks when importing a limb.
-- **A3. Every intermediate fits.** Derive widths for products, sums and carries before
-  narrowing. For each kernel width, check `(q−1)² mod q = 1` at the largest supported `q`.
-  At `q = 4503599637200897`, truncating the product to 64 bits before reduction gives
-  `96636764160000`. Dropping the carry between cross-products when reducing `17·(2⁶⁴+1)`
-  modulo 17 leaves 17 after one subtraction.
-- **A4. Transforms respect the ring and evaluation order.** Distinguish coefficients from
-  evaluations by type. Compare the transform of `X` with the ordered evaluation points.
-  At degree 8 require `X⁷ · X = −1`. A cyclic transform round-trips but gives `+1`.
-- **A5. Conversion preserves the chosen integer.** Require the caller to choose canonical or
-  centered projection. Extend `16 mod 17` to `[17, 13]` and drop the new limb. Both lifts
-  return 16. Check the new limb directly: `16 mod 13 = 3`, but `−1 mod 13 = 12`.
-- **A6. Rounding follows the exact equation.** In `plico-bfv`, check decoding of phase `u`
-  for odd `Q` against the integer oracle `floor((t·u + (Q−1)/2)/Q) mod t`. At `Q = 17, t = 5`,
-  phases 15 and 16 decode to 4 and 0. Truncation misses the wrap.
-- **A7. Signed reconstruction is unique.** Each folded coefficient sums `n` products bounded
-  by `AB`. Require auxiliary modulus product `P > 2nAB` for enforced input bounds `A, B`.
-  At `n = 8`, set every `aᵢ = 1` and `bᵢ = 2`. The product has 16 at index 7, indistinguishable
-  from `−1` modulo 17. Reject `P = 17` even for zero inputs under those bounds.
+## Future requirements
 
-## Operations
+### Arithmetic
 
-- **A8. Public parameters determine the plan.** In both crates, compare kernel choice and
-  scratch size for zero and maximal admissible inputs. Review the kernel for secret-dependent
-  fallbacks that the plan cannot reveal. Only public factors may reach Shoup preparation.
-- **A9. Witnesses satisfy the integer identity.** `plico-bfv` derives result and witness
-  together. In `3 = 17 + 7·r`, change `r` from `−2` to `−1`. A check modulo 7 still passes.
-- **A10. Canonical results are reproducible.** Fix inputs and labelled randomness. Reverse
-  worker completion order. Compare `plico-bfv` public rows, bytes, statements and commitments
-  against the same vectors on every target. Swapping labels alone must fail.
-- **A11. Interpolation uses original coordinates.** `plico-bfv` looks up each selected
-  party in the authenticated committee. Modulo 17, `f(x) = 5 + 3x` gives shares 11 and 3
-  at coordinates 2 and 5. Renumber them 1 and 2 and `g(x) = 2 + 9x` reproduces both shares.
-  Check the recovered constant against 5. The renumbered shares give 2.
-- **A12. Every secret copy has an owner.** Each crate clears its temporaries on success,
-  error and cancellation. Fail a worker late and check that scratch is cleared before
-  reuse. Review conversion buffers, witness copies and partial sponge states too.
+`plico-bfv` selects the lift, rounding rule and operand bounds. `plico-math` checks the
+ring and arithmetic ranges.
 
-## Where checks meet
+| ID | Requirement | Acceptance check |
+|---|---|---|
+| A4 | Preserve the ring and evaluation order through transforms. | Transform `X` to the ordered points. Require `X⁷·X ≡ −1 mod (X⁸ + 1)`. A cyclic transform gives `+1`. |
+| A5 | Preserve the caller’s chosen lift. | Extend `16 mod 17` to modulus 13. New limb: canonical `16 → 3`, centered `−1 → 12`. |
+| A6 | For odd `Q`, decode `u` as `⌊(t·u + (Q−1)/2)/Q⌋ mod t`. | At `Q = 17, t = 5`, require `15 → 4` and `16 → 0`. Truncation misses the wrap. |
+| A7 | For a signed sum of `n` products with operand bounds `A,B`, require auxiliary modulus product `P > 2nAB`. | `n = 8`, all `aᵢ = 1, bᵢ = 2`: coefficient 7 is `16 ≡ −1 mod 17`. Reject `P = 17` even for zeros under the same bounds. |
 
-**Operand bounds (A3, A7, A9).** When BFV admits a larger operand, rederive the product
-window in math and the signed quotient width in the BFV witness. Update the extremal
-product and one-unit quotient tests together.
+### Operations
 
-**Noise budget (A6, A9).** The [profile] must establish `2·(Z + t·N·B_sm) < Q` at each
-admitted depth, where `Z` bounds scaled error and `N·B_sm` bounds aggregate smudging.
-The [evaluator] enforces the corresponding limits. For sums of up to 5,000 fresh inputs
-followed by products to depth 3, independently reject a 5,001st input, depth 4 and addition
-after multiplication. Revisit the bound if the lift, sampler, roster or rounding changes.
+| ID | Requirement | Acceptance check |
+|---|---|---|
+| A8 | Public parameters alone determine the kernel and scratch size. | Compare plans for zero and maximal inputs. Audit both crates for secret-dependent fallbacks. |
+| A9 | Witnesses satisfy the integer identity. | For `3 = 17 + 7r`, accept `−2`. Reject `−1`, which still passes modulo 7. |
+| A10 | Fixed inputs and labelled randomness give identical outputs across targets and schedules. | Reverse worker completion order. Match public rows, bytes, statements and commitments to the same vectors. Reject swapped labels. |
+| A11 | Interpolate at authenticated committee coordinates. | Modulo 17, the line through `(2,11)` and `(5,3)` has constant `5`. Renumbering to `1,2` gives `2`. |
+| A12 | Owners clear all secret copies on success, error and cancellation. | Fail a worker late. Check scratch before reuse. Inspect conversion buffers, witnesses and partial sponge states. |
 
-**Seeded rows (A4, A10).** The [reference sampler][seed] fills evaluation slots directly.
-Changing the root can permute them while round trips and products still pass. Match the
-images of `X` one-to-one in math. In BFV, compare [rows and commitments][rows] from fixed
-seeds. Repeat after any change to the [tables, order or inverse normalization][ntt] or to
-how the sampler consumes random words.
+### Where checks meet
 
-**One deal (A9, A10).** The application authenticates contributions and verifies proofs.
-Plico matches each dealer's public key and relinearization rows to the same C2a secret commitment.
-Use the same `H` ordered contributions for PK, D0, D2 and both share sums. Reject a replaced
-D2 document even if the party IDs match.
+#### Parameters and representation
 
-**One recipient (A10, A12).** The [key commitment][bindings] omits the owner. Plico checks
-each C3 row's recipient and transport key against the C0 records frozen by the application.
-Change only the recipient: Plico must reject the row before publication. For Small, Plico
-can [reuse the checked key][reuse] across six secret rows and six noise rows. Give each
-row independent coins and clear its private scratch.
+- **Wider inputs (A3, A7, A9).** Recompute the product range in `plico-math` and signed
+  quotient width in `plico-bfv`. Test the extreme product and an off-by-one quotient.
+- **Noise (A6, A9).** Require `2·(Z + t·N·B_sm) < Q` at each [profile] depth.
+  `Z` bounds scaled error; `N·B_sm` bounds aggregate smudging. Recheck when the lift,
+  sampler, roster or rounding changes.
+- **[Evaluator limits][evaluator] (A6, A9).** For sums of up to 5,000 fresh inputs followed
+  by products to depth 3, independently reject input 5,001, depth 4 and post-product addition.
+- **Seeded rows (A4, A10).** The [sampler][seed] fills evaluation slots directly.
+  Changing the root can permute them. After [transform][ntt] or sampling changes, compare
+  the ordered images of `X` and fixed-seed [rows and commitments][rows].
 
-**Authorized output (A9, A10).** At [admission], the application requires proof of plaintext
-bounds on the same `k1` as the encryption proof. The guest recomputes the ordered root,
-applies the pinned selection and rejects changed bytes on reread. The application checks
-the receipt against the pinned program image, admitted set, count and all metadata affecting
-selection or evaluation. Change only the image: the application must reject the receipt.
+#### Setup
 
-Before the application reserves a slot for [opening], Plico matches the canonical bytes, digest,
-commitment, version, session, key, roster, domain, output position and execution limits to
-the final authorization. Plico rejects missing authorization or limits outside the profile,
-even for the same ciphertext.
+- **Deal (A9, A10).** The application authenticates contributions and verifies proofs.
+  Plico binds each dealer’s PK, D0 and D2 to one C2a secret commitment. Use the same `H`
+  ordered contributions for all three and both share sums. Reject a substituted D2 even
+  with matching party IDs.
+- **Recipient (A10, A12).** The [key commitment][bindings] omits the owner. Match each C3
+  recipient and transport key to the application’s frozen C0 records. Change only the
+  recipient: Plico must reject the row before publication.
+- **[Key reuse][reuse] (A10, A12).** Small can reuse one checked key for six secret and six
+  noise rows. Give each row independent randomness and clear its scratch.
 
-**Complete output (A9, A10).** C6 checks the full share relation and C7 opens a prefix.
-Neither proves a zero plaintext tail. For a complete result, Plico's evaluator checks the
-[output width][width] before publication. The application must withhold authorization without
-evidence for that bound. With 50 coefficients, accept `X²⁴ · X²⁵ = X⁴⁹` and reject
-`X²⁵ · X²⁵ = X⁵⁰`: its first 50 coefficients are all zero.
+#### Output authorization (A9, A10)
 
-**One noise slot (A10, A12).** Before private work, the application durably pairs slot and
-target one-to-one per member and key. C4 key and noise commitments share a domain. Plico must
-reject a change of role or slot even for identical values. Consume the noise owner before
-C6 workers borrow it. A second use must fail to compile. Failure cannot free the reservation.
+| Stage | Owner | Required check |
+|---|---|---|
+| [Admission][admission] | Application | Require proofs of encryption and plaintext bounds on the same `k1`. |
+| Evaluation | Guest | Recompute the ordered root, apply the pinned selection and reject changed bytes on reread. |
+| Receipt | Application | Check the admitted set, count and all selection and evaluation metadata. Reject even a change to the pinned program image alone. |
+| [Output width][width] | Evaluator | Enforce the bound before publication. The application requires evidence of this bound to authorize a complete result. |
+| [Opening][opening] | Plico | Before slot reservation, reject missing or mismatched authorization and execution limits outside the profile. |
 
-**Retries (A10, A12).** The application persists publications before sending and replays the
-[exact bytes][retry]. Before a result exists, Plico rechecks bindings on any permitted
-restore. Reject a new target for the slot and a new slot for the target.
+**Authorization fields:** canonical bytes, digest, commitment, version, session, key,
+roster, domain, output position and execution limits.
 
-**Late quorum (A11).** Count everyone able to recover a share for confidentiality, including
-outsiders and expelled members. After verifying shares, the application selects exactly `T+1`
-distinct, non-expelled roster members. Plico uses that exact subset for interpolation and
-C7. Plico rejects any share outside it, including an outsider's valid share and an expelled
-member's share with a previously valid C4 commitment.
+**Width test:** C6 checks the full share relation; C7 opens a prefix. Neither proves
+a zero plaintext tail. For 50 coefficients, accept `X²⁴·X²⁵ = X⁴⁹`. Reject `X²⁵·X²⁵ = X⁵⁰`:
+the entire prefix is zero.
 
+#### Noise and retries (A10, A12)
+
+- **Reservation.** Before private work, the application durably pairs slot and target
+  one-to-one per member and key. Reject reassignment in either direction, even after failure.
+- **Use.** C4 key and noise commitments share a domain. Reject role or slot changes even
+  for identical values. Consume the noise owner before C6 workers borrow it. A second
+  use must fail to compile.
+- **Recovery.** The application persists publications before sending and replays the
+  [exact bytes][retry]. Before a result exists, Plico rechecks all bindings on restore.
+
+#### Late quorum (A11)
+
+- **Confidentiality:** Count everyone who can recover a share, including outsiders and
+  expelled members.
+- **Reconstruction:** After verifying shares, the application selects exactly `T+1`
+  distinct, non-expelled roster members. Plico uses that subset for interpolation and C7.
+  Reject every other share, even with a previously valid C4 commitment.
+
+## Updating a check
+
+1. Start with a failing test at the owner’s boundary. Removing the check must break it again.
+2. In CI, check invalid calls at compile time and arithmetic independently in debug and release.
+   Review bounds and secret lifetimes by hand.
+3. Keep derivations beside the code. Move each enforced guarantee above with a link to
+   its test. Keep open requirements under the same ID. Never reuse a retired ID.
+
+[security]: ../../SECURITY.md
 [scalar tests]: ../../crates/math/src/rns/tests/rns.rs
 [polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
+[forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L17
+[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L180-L199
+[import]: ../../crates/math/src/rns/tests/poly.rs#L105-L136
+[modulus]: ../../crates/math/src/rns/tests/rns.rs#L91-L102
+[estimate]: ../../crates/math/src/rns/tests/rns.rs#L5-L23
+[reciprocal]: ../../crates/math/src/rns/tests/rns.rs#L55-L67
+[shoup-test]: ../../crates/math/src/rns/tests/rns.rs#L104-L121
+[wide]: ../../crates/math/src/rns/tests/rns.rs#L123-L132
+[carry]: ../../crates/math/src/rns/tests/rns.rs#L25-L46
+[shoup]: https://doi.org/10.1145/3649476.3660374
+[d9]: decisions.md#d9-one-reciprocal-per-modulus
 [profile]: https://github.com/theinterfold/plico/issues/28
 [evaluator]: https://github.com/theinterfold/plico/issues/34
 [seed]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe/src/bfv/crp.rs#L59-L67

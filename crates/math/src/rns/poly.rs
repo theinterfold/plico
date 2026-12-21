@@ -152,7 +152,7 @@ impl Poly<'_, Coeff, &mut [u64]> {
         let right = rhs.residues().chunks_exact(n);
         for ((a, b), modulus) in left.zip(right).zip(self.ring.moduli) {
             for (x, &y) in a.iter_mut().zip(b) {
-                *x = modulus.add_canonical(*x, y);
+                *x = modulus.add_canonical_residues(*x, y);
             }
         }
         Ok(())

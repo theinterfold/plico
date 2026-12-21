@@ -1,33 +1,20 @@
 # Changing Plico
 
-Before changing an arithmetic operation, pick a small example that exercises the rule
-you might break. Work out the answer by hand. Use it as the first test of the change.
+Start with a failing test. Derive a small example by hand and check the public result.
+If the last step hides a mistake, test the intermediate value too.
 
 ## What a round trip can miss
 
-Suppose you want to speed up polynomial multiplication. Take polynomials with eight
-coefficients, from the constant term up to the coefficient of `X⁷`. Work modulo 17
-with the rule `X⁸ + 1 = 0`. The first power that wraps back to the constant term
-is `X⁸`, so choose two inputs whose product reaches it:
+Modulo 17 with `X⁸ + 1 = 0`, the first power that wraps gives a test:
+**`X⁷ · X = X⁸ = −1 ≡ 16`**.
 
-**`X⁷ · X = X⁸ = −1`**, represented by **16** modulo 17.
-
-One way to multiply is to evaluate both polynomials at the same eight points, multiply
-the values at each point, then recover the coefficients by interpolation. The first
-step is a transform. Interpolation is its inverse.
-
-Try `2⁰` through `2⁷` modulo 17. These eight points are distinct, so the values
-at those points determine a unique polynomial of degree at most seven. Both `X⁷`
-and `X` survive a round trip.
-
-The product reaches degree eight. At every point `a` we chose, `a⁸ = 1` modulo 17.
-Interpolation sees eight ones and returns the constant **1**. The round trip never
-tested what happens when a power wraps.
+The eight points `2⁰, …, 2⁷` are distinct modulo 17, so interpolation recovers
+each input from its evaluations. At every point `a`, however, `a⁷·a = a⁸ ≡ 1`.
+Interpolating the product returns **1**.
 
 ## Checking the product
 
-We need eight points where the product is **16**. Since `3⁸ = 16` modulo 17,
-multiplying each point by 3 gives us exactly that: `(3a)⁸ = 3⁸ · a⁸ = 16` modulo 17.
+Multiply each point by 3. Now `(3a)⁸ = 3⁸·a⁸ ≡ 16` modulo 17.
 
 ```rust
 for a in [1_u64, 2, 4, 8, 16, 15, 13, 9] {
@@ -37,15 +24,41 @@ for a in [1_u64, 2, 4, 8, 16, 15, 13, 9] {
 }
 ```
 
-Run the example from the workspace root:
+With `let b = a;`, the second assertion fails under `mdbook test docs/book`.
+For a polynomial multiplier, check all eight coefficients, constant term first:
+**`[16, 0, 0, 0, 0, 0, 0, 0]`**.
 
-```sh
-mdbook test docs/book
+## What a final correction can hide
+
+### Barrett: check the stored reciprocal
+
+`Modulus::new` stores `μ = ⌊2¹²⁸/q⌋` so Barrett’s quotient estimate is exact for
+power-of-two moduli. Using `2¹²⁸ − 1` as the numerator also keeps the remainder in
+`[0, 2q)` before correction for both Barrett and generalized Shoup.
+
+At `q = 8`, check `μ` directly. Both choices give `reduce(8) = 0`:
+
+| Numerator | Stored `μ` | `k = ⌊8μ/2¹²⁸⌋` | `8 − 8k` | Result |
+|---|---|---|---|---|
+| `2¹²⁸` | `2¹²⁵` | 1 | 0 | 0 |
+| `2¹²⁸ − 1` | `2¹²⁵ − 1` | 0 | 8 | 0 |
+
+### Generalized Shoup: check the remainder bound
+
+`Residue::try_mul` reuses `μ`. For `0 ≤ a,b < q < 2⁶²`, check **`0 ≤ r < 2q`**
+before correction. This guarantees at most one subtraction.
+
+```text
+s = ⌊b·μ / 2⁶⁴⌋
+k = ⌊a·s / 2⁶⁴⌋
+r = a·b − k·q
 ```
 
-Replace `let b = 3 * a % 17;` with `let b = a;` and run it again. The second assertion
-fails with `1` where it expected `16`.
+For `4 · 3 mod 6`, `3μ = 2¹²⁷ − 2`, so `s = 2⁶³ − 1`. The estimate `k = 1`
+is one below the exact quotient. It leaves `r = 12 − 6 = 6`. Subtracting 6 gives **0**.
 
-When testing a multiplication routine, pass `X⁷` and `X` through its public interface.
-With the constant term first, the result must be `[16, 0, 0, 0, 0, 0, 0, 0]` regardless
-of how the routine chooses its evaluation points.
+Plico sets both shifts to 64 bits in Eq. (2) of
+[Exploring Generalization of Shoup Modular Multiplier][shoup]
+by Mazonka, Thari Moopan and Maniatakos (GLSVLSI 2024).
+
+[shoup]: https://doi.org/10.1145/3649476.3660374
