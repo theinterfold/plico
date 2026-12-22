@@ -9,11 +9,12 @@ the coefficient and limb order and choose the roots required by their protocol.
 | ID | Guarantee | Regression check |
 |---|---|---|
 | A1 | Match degree and ordered moduli by value. | At degree 8, accept restored `[17, 97]`. [Reject][mismatch] `[97, 17]` and `[17, 113]` before any write. |
-| A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. |
-| A3 | Bound sums, products and carries before narrowing. | [Verify][estimate] `0 ≤ ab − kq < 2q` at full width, including [lazy `a < 2q`][lazy] with `b < q`. |
+| A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits and scan every word after checking length. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. [Count][scan] invalid words across limbs. |
+| A3 | Bound sums, products and carries before narrowing. Use one conditional subtraction for each correction at `q` or `2q`. | [Verify][estimate] `0 ≤ ab − kq < 2q` at full width, including [lazy `a < 2q`][lazy] with `b < q`. [Check both correction ranges][fold]. |
 | A4 | Add coefficients and multiply evaluations in matching order. Invert with the original transform. | [Reject mixed forms][forms] at compile time. [Reject a permutation][order] before any write. Require [`X⁷·X = −1`][product] and [signed convolution][convolution]. |
-| A8 | Choose the transform from public parameters. Its shared table has exactly `n` words per limb; both directions need zero scratch buffers. | [Reject][setup] degree four, wrong lengths, ineligible primes, composites and invalid roots before writing the table. |
+| A8 | Public parameters fix the transform schedule and table size: `n` words per limb, shared by both directions, with no scratch buffers. | [Reject][setup] degree four, wrong lengths, ineligible primes, composites and invalid roots before writing the table. [Check operation counts][qualification] for zero, maximal, sparse and dense inputs. |
 | A10 | Fixed roots determine the ordered evaluation slots and canonical outputs. | [Check][points] the image of `X` and a supplied inverse vector. [Repeat][profiles] across the profile and auxiliary primes. |
+| A12 | Drop clears the stored scalar word. `with_temporary_residues` clears its entire slice on return and unwinding. | [Require scalar drop][drop] and [review stores][qualification]. [Reject an escaping borrow][escape]. [Check both operands and unused words][clear] after success, rejection, early return and supported unwinding. |
 
 ### A3: multiplication and reduction
 
@@ -45,7 +46,7 @@ ring and arithmetic ranges.
 | A9 | Witnesses satisfy the integer identity. | For `3 = 17 + 7r`, accept `−2`. Reject `−1`, which still passes modulo 7. |
 | A10 | Fixed inputs and labelled randomness give identical outputs across targets and schedules. | Reverse worker completion order. Match public rows, bytes, statements and commitments to the same vectors. Reject swapped labels. |
 | A11 | Interpolate at authenticated committee coordinates. | Modulo 17, the line through `(2,11)` and `(5,3)` has constant `5`. Renumbering to `1,2` gives `2`. |
-| A12 | Owners clear all secret copies on success, error and cancellation. | Fail a worker late. Check scratch before reuse. Inspect conversion buffers, witnesses and partial sponge states. |
+| A12 | Owners clear all secret copies on success, error and cancellation across workers. | Fail a worker late. Check scratch before reuse. Inspect conversion buffers, witnesses and partial sponge states. |
 
 ### Where checks meet
 
@@ -121,14 +122,20 @@ the entire prefix is zero.
 [scalar tests]: ../../crates/math/src/rns/tests/rns.rs
 [polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
 [forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L32
-[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L250-L271
-[import]: ../../crates/math/src/rns/tests/poly.rs#L176-L206
-[setup]: ../../crates/math/src/rns/tests/poly.rs#L273-L305
-[product]: ../../crates/math/src/rns/tests/poly.rs#L307-L337
-[points]: ../../crates/math/src/rns/tests/poly.rs#L339-L371
-[order]: ../../crates/math/src/rns/tests/poly.rs#L373-L436
-[convolution]: ../../crates/math/src/rns/tests/poly.rs#L438-L478
-[profiles]: ../../crates/math/src/rns/tests/poly.rs#L480-L577
+[escape]: ../../crates/math/src/rns/tests/poly.rs#L34-L48
+[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L266-L287
+[import]: ../../crates/math/src/rns/tests/poly.rs#L192-L222
+[setup]: ../../crates/math/src/rns/tests/poly.rs#L289-L321
+[product]: ../../crates/math/src/rns/tests/poly.rs#L323-L353
+[points]: ../../crates/math/src/rns/tests/poly.rs#L355-L387
+[order]: ../../crates/math/src/rns/tests/poly.rs#L389-L452
+[convolution]: ../../crates/math/src/rns/tests/poly.rs#L454-L494
+[profiles]: ../../crates/math/src/rns/tests/poly.rs#L496-L593
+[scan]: ../../crates/math/src/rns/tests/poly.rs#L595-L609
+[clear]: ../../crates/math/src/rns/tests/poly.rs#L611-L703
+[fold]: ../../crates/math/src/rns/tests/rns.rs#L193-L202
+[drop]: ../../crates/math/src/rns/tests/rns.rs#L204-L210
+[qualification]: ../qualification/ntt.md#corrections-and-cleanup
 [modulus]: ../../crates/math/src/rns/tests/rns.rs#L91-L102
 [estimate]: ../../crates/math/src/rns/tests/rns.rs#L5-L23
 [lazy]: ../../crates/math/src/rns/tests/rns.rs#L176-L191

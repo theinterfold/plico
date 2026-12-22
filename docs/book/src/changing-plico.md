@@ -58,6 +58,23 @@ For two moduli, supply two roots. `Ring::residue_count()` is 16 and
 `Ring::byte_len()` is 128 for each polynomial. `NegacyclicNtt::new` needs one
 separate table of the same size, shared by both directions and both operands.
 
+### Clearing temporary operands
+
+After multiplication the right buffer still holds evaluations. When both
+buffers are temporary, pass their full storage to `rns::with_temporary_residues`
+and split the slice inside the closure. Fill and import both operands there.
+If the caller stops after `try_mul_assign`, both buffers are cleared before
+reuse. Ordinary imports leave the caller responsible for cleanup.
+
+The [cleanup test][clear] fills 18 words with a pattern, uses 16 for the
+product and checks all 18 after return. Skip just the last word to make it
+fail. The two words outside the scope must keep their original values.
+
+For a correction at `q` or `2q`, Plico subtracts the bound and selects the
+original word on borrow. Review the generated instructions for the target.
+Matching coefficients and operation counts alone cannot establish
+constant-time execution.
+
 ## What a final correction can hide
 
 ### Barrett: check the stored reciprocal
@@ -92,6 +109,7 @@ Plico sets both shifts to 64 bits in Eq. (2) of
 by Mazonka, Thari Moopan and Maniatakos (GLSVLSI 2024).
 
 [shoup]: https://doi.org/10.1145/3649476.3660374
-[product]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L307-L337
-[ntt]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L57-L119
-[order]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L373-L406
+[product]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L323-L353
+[ntt]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L58-L120
+[order]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L389-L422
+[clear]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L611-L686

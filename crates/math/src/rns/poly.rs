@@ -105,6 +105,8 @@ impl<'r> Ring<'r> {
     }
 
     /// Checks the same layout as [`Self::import_coeffs`] and borrows it exclusively.
+    /// The caller retains the buffer. For temporary storage wrap the import and
+    /// its uses in [`super::with_temporary_residues`].
     pub fn import_coeffs_mut<'a>(
         &self,
         residues: &'a mut [u64],
@@ -118,16 +120,26 @@ impl<'r> Ring<'r> {
         if slice.len() != self.residue_count() {
             return Err(PolyError::WrongLength);
         }
-        for (limb, modulus) in slice.chunks_exact(self.degree).zip(self.moduli) {
-            if limb.iter().any(|&x| !modulus.is_canonical(x)) {
-                return Err(PolyError::NonCanonicalResidue);
-            }
+        if self.noncanonical_count(slice) != 0 {
+            return Err(PolyError::NonCanonicalResidue);
         }
         Ok(Poly {
             ring: *self,
             form: Coeff,
             residues,
         })
+    }
+
+    // Visit every word before revealing the single validity bit. The count
+    // is private and at most the checked slice length.
+    fn noncanonical_count(&self, residues: &[u64]) -> usize {
+        let mut count = 0;
+        for (limb, modulus) in residues.chunks_exact(self.degree).zip(self.moduli) {
+            for &x in limb {
+                count += usize::from(!modulus.is_canonical(x));
+            }
+        }
+        count
     }
 }
 

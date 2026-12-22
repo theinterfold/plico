@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 use super::{Coeff, Modulus, Poly, PolyError, Ring};
+use crate::rns::subtract_once;
 
 /// Reusable negacyclic transform for public polynomials in one ordered ring.
 ///
@@ -162,8 +163,10 @@ impl Modulus {
     fn butterfly(&self, x: u64, y: u64) -> (u64, u64) {
         let bound = 2 * self.q;
         debug_assert!(x < bound && y < bound);
-        let fold = |v| if v >= bound { v - bound } else { v };
-        (fold(x + y), fold(x + bound - y))
+        (
+            subtract_once(x + y, bound),
+            subtract_once(x + bound - y, bound),
+        )
     }
 
     fn forward(&self, a: &mut [u64], table: &[u64]) {
