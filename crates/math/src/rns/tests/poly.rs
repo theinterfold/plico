@@ -84,15 +84,15 @@ fn addition_needs_no_inverse_between_limbs() {
 fn payload_size_is_exact_and_fits_a_slice_on_this_target() {
     let basis = [17, 97, 113, 193, 241, 257].map(modulus);
     let six = Ring::new(16_384, &basis).unwrap();
-    assert_eq!(six.word_len(), 98_304);
+    assert_eq!(six.residue_count(), 98_304);
     assert_eq!(six.byte_len(), 786_432);
     assert_eq!(Ring::new(16_384, &basis[..2]).unwrap().byte_len(), 262_144);
 
-    // At 2^(w-4) words, the bytes fit usize but exceed isize::MAX.
-    // Twice that overflows the byte count; 2^(w-1) × 2 overflows the word count.
+    // At 2^(w-4) residues, the bytes fit usize but exceed isize::MAX.
+    // Twice that overflows the byte count; 2^(w-1) × 2 overflows the residue count.
     let limit = 1usize << (usize::BITS - 4);
     assert_eq!(
-        Ring::new(limit / 2, &basis[..1]).unwrap().word_len(),
+        Ring::new(limit / 2, &basis[..1]).unwrap().residue_count(),
         limit / 2
     );
     for (n, limbs) in [(limit, 1), (limit / 2, 2), (limit * 2, 1), (limit * 8, 2)] {
@@ -190,7 +190,9 @@ fn incompatible_rings_reject_before_writing_even_the_first_limb() {
         (4, &[17, 97, 113, 193].map(modulus)),
     ] {
         let other = Ring::new(n, moduli).unwrap();
-        let b = other.import_coeffs(&RIGHT[..other.word_len()]).unwrap();
+        let b = other
+            .import_coeffs(&RIGHT[..other.residue_count()])
+            .unwrap();
         let mut dst = LEFT;
         let mut a = ring.import_coeffs_mut(&mut dst).unwrap();
         assert_eq!(a.try_add_assign(&b), Err(PolyError::RingMismatch));

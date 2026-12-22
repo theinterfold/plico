@@ -15,7 +15,7 @@ pub enum PolyError {
     DuplicateModulus,
     /// The residue buffer cannot fit in a slice on this target.
     CapacityExceeded,
-    /// The buffer length differs from [`Ring::word_len`].
+    /// The buffer length differs from [`Ring::residue_count`].
     WrongLength,
     /// A residue is at least its limb's modulus.
     NonCanonicalResidue,
@@ -40,8 +40,8 @@ pub enum Ntt {}
 #[must_use]
 pub struct Poly<'r, Form, Storage> {
     ring: Ring<'r>,
-    residues: Storage,
     form: PhantomData<Form>,
+    residues: Storage,
 }
 
 impl<'r> Ring<'r> {
@@ -55,10 +55,10 @@ impl<'r> Ring<'r> {
         if moduli.is_empty() {
             return Err(PolyError::EmptyBasis);
         }
-        let words = degree
+        let residue_count = degree
             .checked_mul(moduli.len())
             .ok_or(PolyError::CapacityExceeded)?;
-        if words > isize::MAX as usize / size_of::<u64>() {
+        if residue_count > isize::MAX as usize / size_of::<u64>() {
             return Err(PolyError::CapacityExceeded);
         }
         for (i, modulus) in moduli.iter().enumerate() {
@@ -79,17 +79,17 @@ impl<'r> Ring<'r> {
         self.moduli
     }
 
-    /// Exact number of `u64` residues required for one polynomial.
-    pub fn word_len(&self) -> usize {
+    /// Number of `u64` residues per polynomial: one per coefficient per modulus.
+    pub fn residue_count(&self) -> usize {
         self.degree * self.moduli.len()
     }
 
     /// Residue payload only: `8 * degree * moduli.len()` bytes.
     pub fn byte_len(&self) -> usize {
-        self.word_len() * size_of::<u64>()
+        self.residue_count() * size_of::<u64>()
     }
 
-    /// Borrows exactly [`Self::word_len`] residues. At index `i*n + j`, supply
+    /// Borrows exactly [`Self::residue_count`] residues. At index `i*n + j`, supply
     /// the coefficient of `Xʲ` in `[0, qᵢ)`. Out-of-range values are rejected.
     pub fn import_coeffs<'a>(
         &self,
@@ -109,7 +109,7 @@ impl<'r> Ring<'r> {
     // Keep this private: callers must not be able to swap the validated slice.
     fn import<S: AsRef<[u64]>>(&self, residues: S) -> Result<Poly<'r, Coeff, S>, PolyError> {
         let slice = residues.as_ref();
-        if slice.len() != self.word_len() {
+        if slice.len() != self.residue_count() {
             return Err(PolyError::WrongLength);
         }
         for (limb, modulus) in slice.chunks_exact(self.degree).zip(self.moduli) {
@@ -119,8 +119,8 @@ impl<'r> Ring<'r> {
         }
         Ok(Poly {
             ring: *self,
-            residues,
             form: PhantomData,
+            residues,
         })
     }
 }

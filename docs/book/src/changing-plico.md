@@ -28,6 +28,9 @@ With `let b = a;`, the second assertion fails under `mdbook test docs/book`.
 For a polynomial multiplier, check all eight coefficients, constant term first:
 **`[16, 0, 0, 0, 0, 0, 0, 0]`**.
 
+With two moduli, each of the eight coefficients needs two `u64` residues.
+`Ring::residue_count()` returns 16 and `Ring::byte_len()` returns 128.
+
 ## What a final correction can hide
 
 ### Barrett: check the stored reciprocal
