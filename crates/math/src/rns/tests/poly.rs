@@ -12,11 +12,29 @@
 //! ```compile_fail
 //! use plico_math::rns::{self, Poly};
 //! type Left = Poly<'static, rns::Coeff, &'static mut [u64]>;
-//! type Right = Poly<'static, rns::Ntt, &'static [u64]>;
+//! type Right = Poly<'static, rns::Ntt<'static>, &'static [u64]>;
 //! let _: fn(&mut Left, &Right) -> _ = Poly::try_add_assign;
 //! ```
+//!
+//! Pointwise multiplication requires both operands in evaluation form.
+//!
+//! ```rust
+//! use plico_math::rns::{Ntt, Poly};
+//! type Evaluations = Poly<'static, Ntt<'static>, &'static mut [u64]>;
+//! let _: fn(&mut Evaluations, &Evaluations) -> _ = Poly::try_mul_assign;
+//! ```
+//!
+//! ```compile_fail
+//! use plico_math::rns::{Coeff, Ntt, Poly};
+//! type Evaluations = Poly<'static, Ntt<'static>, &'static mut [u64]>;
+//! type Coefficients = Poly<'static, Coeff, &'static mut [u64]>;
+//! let _: fn(&mut Evaluations, &Coefficients) -> _ = Poly::try_mul_assign;
+//! ```
 
-use crate::rns::{Modulus, PolyError, Ring};
+extern crate alloc;
+
+use crate::rns::{Modulus, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
+use alloc::{vec, vec::Vec};
 
 const LEFT: [u64; 16] = [16, 0, 0, 0, 0, 0, 0, 15, 14, 0, 0, 0, 0, 0, 0, 13];
 const RIGHT: [u64; 16] = [2, 0, 0, 0, 0, 0, 0, 4, 6, 0, 0, 0, 0, 0, 0, 9];
@@ -25,6 +43,58 @@ const SUM: [u64; 16] = [1, 0, 0, 0, 0, 0, 0, 2, 20, 0, 0, 0, 0, 0, 0, 22];
 
 fn modulus(q: u64) -> Modulus {
     Modulus::new(q).unwrap()
+}
+
+fn forward<'r, 'a>(
+    ring: Ring<'r>,
+    transform: Ntt<'r>,
+    residues: &'a mut [u64],
+) -> Poly<'r, Ntt<'r>, &'a mut [u64]> {
+    ring.import_coeffs_mut(residues)
+        .unwrap()
+        .into_ntt(transform)
+        .unwrap()
+}
+
+fn mul_mod(a: u64, b: u64, q: u64) -> u64 {
+    (u128::from(a) * u128::from(b) % u128::from(q)) as u64
+}
+
+// Generate the odd powers in exponent order, then look up each evaluation slot.
+fn points(n: usize, q: u64, root: u64) -> Vec<u64> {
+    let step = mul_mod(root, root, q);
+    let mut powers = vec![root; n];
+    for i in 1..n {
+        powers[i] = mul_mod(powers[i - 1], step, q);
+    }
+    (0..n)
+        .map(|j| powers[j.reverse_bits() >> (usize::BITS - n.ilog2())])
+        .collect()
+}
+
+fn signed_product(a: &[u64], b: &[u64], q: u64) -> Vec<u64> {
+    let n = a.len();
+    let mut product = vec![0_i128; n];
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() {
+            // Reduce each term: a single product fits in i128 even at 62 bits.
+            let term = i128::from(x) * i128::from(y) % i128::from(q);
+            product[(i + j) % n] += if i + j < n { term } else { -term };
+        }
+    }
+    product
+        .iter()
+        .map(|x| x.rem_euclid(i128::from(q)) as u64)
+        .collect()
+}
+
+fn reject_transform(ring: Ring<'_>, roots: &[u64], len: usize, expected: PolyError) {
+    let mut table = vec![u64::MAX; len];
+    assert_eq!(
+        NegacyclicNtt::new(ring, roots, &mut table).err(),
+        Some(expected)
+    );
+    assert!(table.iter().all(|&x| x == u64::MAX));
 }
 
 #[test]
@@ -197,5 +267,311 @@ fn incompatible_rings_reject_before_writing_even_the_first_limb() {
         let mut a = ring.import_coeffs_mut(&mut dst).unwrap();
         assert_eq!(a.try_add_assign(&b), Err(PolyError::RingMismatch));
         assert_eq!(dst, LEFT);
+    }
+}
+
+#[test]
+fn transform_setup_checks_all_public_parameters_before_filling_the_table() {
+    use PolyError::*;
+    let basis = [17, 97].map(modulus);
+    let ring = Ring::new(8, &basis).unwrap();
+    // 9 is a primitive eighth root mod 17. Degree four is valid but unsupported.
+    reject_transform(
+        Ring::new(4, &basis[..1]).unwrap(),
+        &[9],
+        4,
+        UnsupportedDegree,
+    );
+    for roots in [&[3][..], &[3, 18, 18]] {
+        reject_transform(ring, roots, 16, WrongLength);
+    }
+    for len in [15, 17] {
+        reject_transform(ring, &[3, 18], len, WrongLength);
+    }
+    for root in [0, 1, 96, 18 * 18 % 97, 97, 97 + 18, u64::MAX] {
+        reject_transform(ring, &[3, root], 16, InvalidRoot);
+    }
+    // 40⁸ ≡ −1 mod 17²: order alone would accept this composite.
+    // 341550071728321 is a strong pseudoprime to the first eight prime bases.
+    for (q, root) in [(2, 1), (19, 3), (289, 40), (341_550_071_728_321, 1)] {
+        let basis = [17, q].map(modulus);
+        reject_transform(
+            Ring::new(8, &basis).unwrap(),
+            &[3, root],
+            16,
+            InvalidNttModulus,
+        );
+    }
+}
+
+#[test]
+fn multiplication_wraps_with_a_minus_sign_in_the_original_buffer() {
+    let basis = [modulus(17)];
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 8];
+    let transform = NegacyclicNtt::new(ring, &[3], &mut table).unwrap();
+    for (mut a, mut b, expected) in [
+        ([0; 8], [16; 8], [0; 8]),
+        // X⁷ · X = X⁸ = −1.
+        (
+            [0, 0, 0, 0, 0, 0, 0, 1],
+            [0, 1, 0, 0, 0, 0, 0, 0],
+            [16, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        // (2 + 3X⁷)(4 + 5X) = 8 − 15 + 10X + 12X⁷.
+        (
+            [2, 0, 0, 0, 0, 0, 0, 3],
+            [4, 5, 0, 0, 0, 0, 0, 0],
+            [10, 10, 0, 0, 0, 0, 0, 12],
+        ),
+    ] {
+        let ptr = a.as_ptr();
+        let mut left = forward(ring, &transform, &mut a);
+        let right = forward(ring, &transform, &mut b);
+        assert_eq!(left.residues().as_ptr(), ptr);
+        left.try_mul_assign(&right).unwrap();
+        let product = left.into_coeffs();
+        assert_eq!(product.residues().as_ptr(), ptr);
+        assert_eq!(a, expected);
+    }
+}
+
+#[test]
+fn ordered_evaluations_and_independent_inverse_pin_the_convention() {
+    let basis = [modulus(17)];
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 8];
+    let transform = NegacyclicNtt::new(ring, &[3], &mut table).unwrap();
+    // X evaluated at powers 1, 9, 5, 13, 3, 11, 7, 15 of 3.
+    let mut x = [0, 1, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        forward(ring, &transform, &mut x).residues(),
+        [3, 14, 5, 12, 10, 7, 11, 6]
+    );
+    let mut dense = [1, 4, 2, 0, 8, 7, 16, 10];
+    assert_eq!(
+        forward(ring, &transform, &mut dense).residues(),
+        [10, 2, 14, 3, 16, 7, 3, 4]
+    );
+
+    // Inject known evaluations without calling forward or exposing raw import.
+    // Coefficient j = 15 · Σᵢ (i+1) · pointᵢ^(−j) mod 17.
+    let mut evaluations = [1, 2, 3, 4, 5, 6, 7, 8];
+    let supplied = Poly {
+        ring,
+        form: &transform,
+        residues: &mut evaluations[..],
+    };
+    assert_eq!(
+        supplied.into_coeffs().residues(),
+        [13, 10, 12, 15, 9, 15, 12, 10]
+    );
+    // 8⁻¹ followed by powers 4, 2, 6, 1, 5, 3, 7 of 3.
+    assert_eq!(table, [15, 13, 9, 15, 3, 5, 10, 11]);
+}
+
+#[test]
+fn independently_restored_transforms_compose_but_order_changes_reject() {
+    let basis = [17, 97].map(modulus);
+    let restored = [17, 97].map(modulus);
+    let ring = Ring::new(8, &basis).unwrap();
+    let other = Ring::new(8, &restored).unwrap();
+    let mut table = [0; 16];
+    let transform = NegacyclicNtt::new(ring, &[3, 18], &mut table).unwrap();
+    let mut a = LEFT;
+    let mut left = forward(ring, &transform, &mut a);
+    let before = left.residues().to_vec();
+    // Cubing a primitive root still gives a primitive root but permutes the points.
+    for roots in [[10, 18], [3, 12], [3, 18]] {
+        let mut table = [0; 16];
+        let t = NegacyclicNtt::new(other, &roots, &mut table).unwrap();
+        let mut b = RIGHT;
+        let right = forward(other, &t, &mut b);
+        if roots == [3, 18] {
+            left.try_mul_assign(&right).unwrap();
+        } else {
+            assert_eq!(left.try_mul_assign(&right), Err(PolyError::OrderMismatch));
+            assert_eq!(left.residues(), before);
+        }
+        assert_eq!(right.into_coeffs().residues(), RIGHT);
+    }
+    let product = left.into_coeffs();
+    for (i, q) in [17, 97].into_iter().enumerate() {
+        let limb = i * 8..(i + 1) * 8;
+        assert_eq!(
+            product.residues()[limb.clone()],
+            signed_product(&LEFT[limb.clone()], &RIGHT[limb], q)
+        );
+    }
+}
+
+#[test]
+fn both_forward_and_pointwise_multiplication_check_the_entire_ring_before_writing() {
+    let basis = [17, 97].map(modulus);
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 16];
+    let transform = NegacyclicNtt::new(ring, &[3, 18], &mut table).unwrap();
+    for (n, qs, roots) in [
+        (8, &[97, 17][..], &[18, 3][..]),
+        (8, &[17, 113], &[3, 35]),
+        (8, &[17], &[3]),
+        (16, &[97], &[55]),
+    ] {
+        let basis: Vec<_> = qs.iter().copied().map(modulus).collect();
+        let other = Ring::new(n, &basis).unwrap();
+        let mut table = vec![0; other.residue_count()];
+        let t = NegacyclicNtt::new(other, roots, &mut table).unwrap();
+        let mut a = LEFT;
+        let coeffs = ring.import_coeffs_mut(&mut a).unwrap();
+        assert_eq!(coeffs.into_ntt(&t).err(), Some(PolyError::RingMismatch));
+        assert_eq!(a, LEFT);
+
+        let mut b = RIGHT;
+        let mut left = forward(ring, &transform, &mut a);
+        let right = forward(other, &t, &mut b[..other.residue_count()]);
+        let before = left.residues().to_vec();
+        assert_eq!(left.try_mul_assign(&right), Err(PolyError::RingMismatch));
+        assert_eq!(left.residues(), before);
+    }
+}
+
+#[test]
+fn small_transforms_match_direct_evaluation_and_signed_convolution() {
+    for (n, q, root) in [
+        (8, 17, 3),
+        (8, 17, 12),
+        (8, 97, 18),
+        (16, 97, 55),
+        (32, 193, 87),
+    ] {
+        let basis = [modulus(q)];
+        let ring = Ring::new(n, &basis).unwrap();
+        let mut table = vec![0; n];
+        let roots = [root];
+        let transform = NegacyclicNtt::new(ring, &roots, &mut table).unwrap();
+        let points = points(n, q, root);
+        let mut b: Vec<_> = (0..n).map(|j| [q - 1, 1, q / 2, 2][j % 4]).collect();
+        let original = b.clone();
+        let right = forward(ring, &transform, &mut b);
+        for index in 0..=n {
+            let mut a = vec![0; n];
+            if index < n {
+                a[index] = 1;
+            } else {
+                for (j, x) in a.iter_mut().enumerate() {
+                    *x = (7 * j as u64 + 13) % q;
+                }
+            }
+            let product = signed_product(&a, &original, q);
+            let mut input = a.clone();
+            let mut left = forward(ring, &transform, &mut input);
+            for (&x, &value) in points.iter().zip(left.residues()) {
+                let expected = a.iter().rev().fold(0, |acc, &c| (acc * x + c) % q);
+                assert_eq!(value, expected);
+            }
+            left.try_mul_assign(&right).unwrap();
+            assert!(left.residues().iter().all(|&x| x < q));
+            assert_eq!(left.into_coeffs().residues(), product);
+        }
+        assert_eq!(right.into_coeffs().residues(), original);
+    }
+}
+
+#[test]
+fn profile_and_auxiliary_transforms_match_the_ordered_points_and_dense_products() {
+    // Secure-16384 threshold and transport bases: Interfold f9651a2a8286e9f22043233615f53d39f5b93284,
+    // crates/bfv/params/src/constants.rs:119–139. Roots are slot zero of the image of X
+    // from fhe.rs e454a38f4425176ba828f46682bddf68d86ea45a, native NttOperator.
+    let threshold = [
+        (4_503_599_637_200_897, 3_026_062_590_873_944),
+        (4_503_599_635_628_033, 2_970_766_075_829_508),
+        (4_503_599_634_644_993, 2_756_347_022_816_665),
+        (4_503_599_634_579_457, 4_426_111_538_498_088),
+        (4_503_599_633_989_633, 2_868_419_873_825_081),
+        (4_503_599_632_613_377, 48_836_000_708_790),
+    ];
+    let transport = [
+        (18_014_398_510_661_633, 16_914_711_519_538_200),
+        (18_014_398_511_382_529, 2_212_550_988_622_070),
+    ];
+    // Largest primes ≡ 1 mod 32768 below 2⁶⁰ and 2⁶². Test inputs only.
+    let auxiliary = [
+        (1_152_921_504_606_748_673, 678_811_270_598_863_908),
+        (1_152_921_504_606_683_137, 707_348_609_015_414_710),
+        (1_152_921_504_606_584_833, 729_819_501_508_738_048),
+        (1_152_921_504_605_962_241, 867_843_224_812_317_591),
+        (1_152_921_504_604_979_201, 1_093_853_472_590_820_492),
+        (1_152_921_504_600_260_609, 947_855_293_421_402_106),
+    ];
+    let wide = [
+        (4_611_686_018_427_322_369, 2_345_371_300_585_259_610),
+        (4_611_686_018_427_289_601, 2_639_596_955_355_902_086),
+        (4_611_686_018_425_815_041, 3_059_549_900_497_604_997),
+    ];
+
+    let n = 16_384;
+    for params in [&threshold[..], &transport, &auxiliary, &wide] {
+        let basis: Vec<_> = params.iter().map(|&(q, _)| modulus(q)).collect();
+        let roots: Vec<_> = params.iter().map(|&(_, root)| root).collect();
+        let ring = Ring::new(n, &basis).unwrap();
+        let mut table = vec![0; ring.residue_count()];
+        let transform = NegacyclicNtt::new(ring, &roots, &mut table).unwrap();
+        let mut x = vec![0; ring.residue_count()];
+        for limb in x.chunks_exact_mut(n) {
+            limb[1] = 1;
+        }
+        let image = forward(ring, &transform, &mut x);
+        for (&(q, root), limb) in params.iter().zip(image.residues().chunks_exact(n)) {
+            assert_eq!(limb, points(n, q, root));
+        }
+
+        // Supply an impulse at slot zero independently of forward. Its inverse
+        // has coefficient cⱼ = n⁻¹ ψ⁻ʲ, so n·cⱼ·ψʲ must be 1 in every limb.
+        let mut impulse = vec![0; ring.residue_count()];
+        for limb in impulse.chunks_exact_mut(n) {
+            limb[0] = 1;
+        }
+        let supplied = Poly {
+            ring,
+            form: &transform,
+            residues: &mut impulse[..],
+        };
+        let inverse = supplied.into_coeffs();
+        for (&(q, root), limb) in params.iter().zip(inverse.residues().chunks_exact(n)) {
+            let mut factor = n as u64;
+            for &value in limb {
+                assert!(value < q);
+                assert_eq!(mul_mod(value, factor, q), 1);
+                factor = mul_mod(factor, root, q);
+            }
+        }
+
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        let mut expected = Vec::new();
+        for &(q, _) in params {
+            a.resize(a.len() + n, q - 1);
+            let limb: Vec<_> = (1..=n as u64)
+                .map(|j| if j % 2 == 1 { q - j } else { j })
+                .collect();
+            // All aᵢ = −1. At coefficient j, terms b₀..bⱼ enter negatively;
+            // the rest wrap and enter positively. The sum fits in 76 bits.
+            let mut sum: i128 = limb.iter().copied().map(i128::from).sum();
+            for &value in &limb {
+                sum -= 2 * i128::from(value);
+                expected.push(sum.rem_euclid(i128::from(q)) as u64);
+            }
+            b.extend(limb);
+        }
+        let original = b.clone();
+        let mut left = forward(ring, &transform, &mut a);
+        let right = forward(ring, &transform, &mut b);
+        left.try_mul_assign(&right).unwrap();
+        assert_eq!(left.into_coeffs().residues(), expected);
+        assert_eq!(right.into_coeffs().residues(), original);
+        for (&(q, _), limb) in params.iter().zip(table.chunks_exact(n)) {
+            assert_eq!(mul_mod(n as u64, limb[0], q), 1);
+            assert!(limb.iter().all(|&x| x < q));
+        }
     }
 }

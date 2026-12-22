@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+
+use super::{Coeff, Modulus, Poly, PolyError, Ring};
+
+/// Reusable negacyclic transform for public polynomials in one ordered ring.
+///
+/// In limb `i`, slot `j` holds `a(ψᵢ^(2·rev(j)+1)) mod qᵢ`, where `rev`
+/// reverses the low `log₂(n)` bits. The caller chooses the roots `ψᵢ`.
+pub struct NegacyclicNtt<'r> {
+    ring: Ring<'r>,
+    roots: &'r [u64],
+    table: &'r [u64],
+}
+
+/// Evaluation form borrows the exact transform needed for inversion.
+pub type Ntt<'t> = &'t NegacyclicNtt<'t>;
+
+impl<'r> NegacyclicNtt<'r> {
+    /// Supply one canonical primitive `2n`-th root per modulus and exactly
+    /// [`Ring::residue_count`] table entries. Requires `n ≥ 8` and prime
+    /// `qᵢ ≡ 1 mod 2n`. Rejects invalid inputs before writing to `table`.
+    /// Both directions operate in place with no extra scratch or allocation.
+    pub fn new(ring: Ring<'r>, roots: &'r [u64], table: &'r mut [u64]) -> Result<Self, PolyError> {
+        let n = ring.degree;
+        if n < 8 {
+            return Err(PolyError::UnsupportedDegree);
+        }
+        if roots.len() != ring.moduli.len() || table.len() != ring.residue_count() {
+            return Err(PolyError::WrongLength);
+        }
+        // Ring bounds 8n by isize::MAX. For power-of-two n, ψⁿ = −1
+        // excludes every proper divisor of 2n as the order of ψ.
+        for (m, &root) in ring.moduli.iter().zip(roots) {
+            if m.q % (2 * n as u64) != 1 || !m.is_prime() {
+                return Err(PolyError::InvalidNttModulus);
+            }
+            if !m.is_canonical(root) || m.pow(root, n as u64) != m.q - 1 {
+                return Err(PolyError::InvalidRoot);
+            }
+        }
+
+        for ((m, &root), limb) in ring.moduli.iter().zip(roots).zip(table.chunks_exact_mut(n)) {
+            // Stages use indices 1..n. Slot 0 holds n⁻¹: for q = kn + 1,
+            // floor(q/n) = k and n(q − k) ≡ 1 mod q.
+            limb[0] = m.q - m.q / n as u64;
+            let mut power = root;
+            for exponent in 1..n {
+                let slot = exponent.reverse_bits() >> (usize::BITS - n.ilog2());
+                limb[slot] = power;
+                power = m.mul_reduced(power, root);
+            }
+        }
+        Ok(Self { ring, roots, table })
+    }
+}
+
+impl<'r, 'a> Poly<'r, Coeff, &'a mut [u64]> {
+    /// Evaluate in place. A ring mismatch leaves the caller's buffer unchanged.
+    pub fn into_ntt<'t>(
+        self,
+        transform: &'t NegacyclicNtt<'_>,
+    ) -> Result<Poly<'r, Ntt<'t>, &'a mut [u64]>, PolyError> {
+        if self.ring != transform.ring {
+            return Err(PolyError::RingMismatch);
+        }
+        let n = self.ring.degree;
+        let limbs = self.residues.chunks_exact_mut(n);
+        for ((a, table), m) in limbs
+            .zip(transform.table.chunks_exact(n))
+            .zip(self.ring.moduli)
+        {
+            m.forward(a, table);
+        }
+        Ok(Poly {
+            ring: self.ring,
+            form: transform,
+            residues: self.residues,
+        })
+    }
+}
+
+impl<'r, 'a> Poly<'r, Ntt<'_>, &'a mut [u64]> {
+    /// Multiply matching evaluations in place. Checks all limbs and their
+    /// evaluation order by value before writing to the destination.
+    pub fn try_mul_assign(&mut self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
+        if self.ring != rhs.ring {
+            return Err(PolyError::RingMismatch);
+        }
+        if self.form.roots != rhs.form.roots {
+            return Err(PolyError::OrderMismatch);
+        }
+        let n = self.ring.degree;
+        let left = self.residues.chunks_exact_mut(n);
+        let right = rhs.residues.chunks_exact(n);
+        for ((a, b), m) in left.zip(right).zip(self.ring.moduli) {
+            for (x, &y) in a.iter_mut().zip(b) {
+                *x = m.mul_reduced(*x, y);
+            }
+        }
+        Ok(())
+    }
+
+    /// Interpolate in place with the original roots and return canonical coefficients.
+    pub fn into_coeffs(self) -> Poly<'r, Coeff, &'a mut [u64]> {
+        let n = self.ring.degree;
+        let limbs = self.residues.chunks_exact_mut(n);
+        for ((a, table), m) in limbs
+            .zip(self.form.table.chunks_exact(n))
+            .zip(self.ring.moduli)
+        {
+            m.inverse(a, table);
+        }
+        Poly {
+            ring: self.ring,
+            form: Coeff,
+            residues: self.residues,
+        }
+    }
+}
+
+impl Modulus {
+    // Public setup only. Deterministic Miller–Rabin for the odd q ≥ 17
+    // admitted above. The first 12 prime bases suffice beyond 2⁶⁴:
+    // Sorenson & Webster, Theorem 1.1, https://arxiv.org/abs/1509.00864v1.
+    fn is_prime(&self) -> bool {
+        let minus_one = self.q - 1;
+        let s = minus_one.trailing_zeros();
+        let d = minus_one >> s;
+        'bases: for base in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+            if base >= self.q {
+                break;
+            }
+            let mut x = self.pow(base, d);
+            if x == 1 || x == minus_one {
+                continue;
+            }
+            for _ in 1..s {
+                x = self.mul_reduced(x, x);
+                if x == minus_one {
+                    continue 'bases;
+                }
+            }
+            return false;
+        }
+        true
+    }
+
+    fn pow(&self, mut base: u64, mut exponent: u64) -> u64 {
+        let mut x = 1;
+        while exponent != 0 {
+            if exponent & 1 != 0 {
+                x = self.mul_reduced(x, base);
+            }
+            base = self.mul_reduced(base, base);
+            exponent >>= 1;
+        }
+        x
+    }
+
+    // Both inputs are below 2q. The sum and biased difference are below
+    // 4q < 2⁶⁴. Keep both outputs below 2q for the next lazy product.
+    fn butterfly(&self, x: u64, y: u64) -> (u64, u64) {
+        let bound = 2 * self.q;
+        debug_assert!(x < bound && y < bound);
+        let fold = |v| if v >= bound { v - bound } else { v };
+        (fold(x + y), fold(x + bound - y))
+    }
+
+    fn forward(&self, a: &mut [u64], table: &[u64]) {
+        let n = a.len();
+        // Split each block modulo X^(width/2) − w and X^(width/2) + w.
+        // For group j of g, w = ψ^((2·rev(j)+1)·n/(2g)). The last split
+        // therefore evaluates at the odd powers, in bit-reversed slot order.
+        for stage in 0..n.ilog2() {
+            let groups = 1 << stage;
+            let width = n / groups;
+            for (block, &w) in a.chunks_exact_mut(width).zip(&table[groups..2 * groups]) {
+                let (left, right) = block.split_at_mut(width / 2);
+                for (x, y) in left.iter_mut().zip(right) {
+                    (*x, *y) = self.butterfly(*x, self.mul_lazy(*y, w));
+                }
+            }
+        }
+        for x in a {
+            *x = self.reduce_once(*x);
+        }
+    }
+
+    fn inverse(&self, a: &mut [u64], table: &[u64]) {
+        let n = a.len();
+        for stage in (0..n.ilog2()).rev() {
+            let groups = 1 << stage;
+            let width = n / groups;
+            // Mirrored exponents in a stage sum to n. Since ψⁿ = −1,
+            // the reversed stage supplies −w⁻¹; swap x and y to cancel the sign.
+            let factors = table[groups..2 * groups].iter().rev();
+            for (block, &w) in a.chunks_exact_mut(width).zip(factors) {
+                let (left, right) = block.split_at_mut(width / 2);
+                for (x, y) in left.iter_mut().zip(right) {
+                    let (sum, difference) = self.butterfly(*y, *x);
+                    *x = sum;
+                    *y = self.mul_lazy(difference, w);
+                }
+            }
+        }
+        // Each inverse stage doubles the scale. Divide by n = 2^log₂(n) once.
+        for x in a {
+            *x = self.mul_reduced(*x, table[0]);
+        }
+    }
+}

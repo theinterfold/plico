@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use core::marker::PhantomData;
+mod ntt;
 
 use super::Modulus;
+pub use ntt::{NegacyclicNtt, Ntt};
 
 /// A ring, polynomial import or operation failed validation.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,12 +16,20 @@ pub enum PolyError {
     DuplicateModulus,
     /// The residue buffer cannot fit in a slice on this target.
     CapacityExceeded,
-    /// The buffer length differs from [`Ring::residue_count`].
+    /// The residue, root or table count differs from the required size.
     WrongLength,
     /// A residue is at least its limb's modulus.
     NonCanonicalResidue,
     /// The degree or ordered moduli differ.
     RingMismatch,
+    /// The transform requires a degree of at least eight.
+    UnsupportedDegree,
+    /// A limb is not prime or does not admit a primitive `2n`-th root.
+    InvalidNttModulus,
+    /// A supplied root is noncanonical or has the wrong order.
+    InvalidRoot,
+    /// The evaluations use different points in at least one slot.
+    OrderMismatch,
 }
 
 /// Ordered product of `(ℤ/qᵢℤ)[X]/(Xⁿ + 1)`. Coprimality and NTT roots are unchecked.
@@ -31,16 +40,13 @@ pub struct Ring<'r> {
 }
 
 /// Coefficients in ascending powers of `X` within each limb.
-pub enum Coeff {}
+pub struct Coeff;
 
-/// Evaluations in transform order. There is no raw import for this form.
-pub enum Ntt {}
-
-/// A borrowed view of canonical residues. The caller supplies the correct form and order.
+/// A borrowed view of canonical residues. Only coefficient form can be imported.
 #[must_use]
 pub struct Poly<'r, Form, Storage> {
     ring: Ring<'r>,
-    form: PhantomData<Form>,
+    form: Form,
     residues: Storage,
 }
 
@@ -119,19 +125,19 @@ impl<'r> Ring<'r> {
         }
         Ok(Poly {
             ring: *self,
-            form: PhantomData,
+            form: Coeff,
             residues,
         })
     }
 }
 
-impl<'r, S: AsRef<[u64]>> Poly<'r, Coeff, S> {
+impl<'r, Form, S: AsRef<[u64]>> Poly<'r, Form, S> {
     /// The ring used to validate this polynomial.
     pub fn ring(&self) -> Ring<'r> {
         self.ring
     }
 
-    /// Canonical coefficients, one contiguous limb per modulus.
+    /// Canonical coefficients or evaluations, one contiguous limb per modulus.
     pub fn residues(&self) -> &[u64] {
         self.residues.as_ref()
     }
@@ -158,3 +164,7 @@ impl Poly<'_, Coeff, &mut [u64]> {
         Ok(())
     }
 }
+
+#[cfg(any(test, doctest))]
+#[path = "tests/poly.rs"]
+mod tests;

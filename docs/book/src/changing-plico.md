@@ -28,8 +28,35 @@ With `let b = a;`, the second assertion fails under `mdbook test docs/book`.
 For a polynomial multiplier, check all eight coefficients, constant term first:
 **`[16, 0, 0, 0, 0, 0, 0, 0]`**.
 
-With two moduli, each of the eight coefficients needs two `u64` residues.
-`Ring::residue_count()` returns 16 and `Ring::byte_len()` returns 128.
+### Following one product through the transform
+
+The [product test][product] also multiplies `2 + 3X⁷` by `4 + 5X`. Only `15X⁸`
+wraps. It contributes `−15` to the constant term, so `8 − 15 ≡ 10` modulo 17.
+The answer is **`10 + 10X + 12X⁷`**.
+
+The number-theoretic transform (NTT) evaluates both polynomials at the same eight
+points. With root `ψ = 3`, [`into_ntt`][ntt] puts the odd powers of `ψ` in this order:
+
+```rust
+let points = [3_u64, 14, 5, 12, 10, 7, 11, 6];
+for x in points {
+    let a = (2 + 3 * x.pow(7)) % 17;
+    let b = (4 + 5 * x) % 17;
+    assert_eq!(a * b % 17, (10 + 10 * x + 12 * x.pow(7)) % 17);
+}
+```
+
+In the first slot, `X = 3` gives `a = 1` and `b = 2`. `try_mul_assign` stores `2`
+there. `into_coeffs` interpolates all eight products, including the factor
+`8⁻¹ ≡ 15`, and leaves `[10, 10, 0, 0, 0, 0, 0, 12]` in the left buffer.
+
+Cubing the root moves `10` from slot four to slot zero. Both orders work for
+multiplication if the operands agree. [Mixing orders][order] pairs values at
+different points, so Plico rejects it before writing.
+
+For two moduli, supply two roots. `Ring::residue_count()` is 16 and
+`Ring::byte_len()` is 128 for each polynomial. `NegacyclicNtt::new` needs one
+separate table of the same size, shared by both directions and both operands.
 
 ## What a final correction can hide
 
@@ -65,3 +92,6 @@ Plico sets both shifts to 64 bits in Eq. (2) of
 by Mazonka, Thari Moopan and Maniatakos (GLSVLSI 2024).
 
 [shoup]: https://doi.org/10.1145/3649476.3660374
+[product]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L307-L337
+[ntt]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L57-L119
+[order]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L373-L406
