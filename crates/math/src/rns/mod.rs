@@ -47,6 +47,15 @@ impl Drop for Residue<'_> {
     }
 }
 
+// Keep the guard outside the callback so a caller can only borrow its storage.
+struct ClearOnDrop<'a, T: Zeroize + ?Sized>(&'a mut T);
+
+impl<T: Zeroize + ?Sized> Drop for ClearOnDrop<'_, T> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 /// Lends the entire initialized slice to `use_residues`, then zeroes it in place.
 /// Enter the scope before filling or importing temporary polynomials. Split the
 /// slice inside the scope to cover both operands, including any unused words.
@@ -58,16 +67,16 @@ pub fn with_temporary_residues<T>(
     residues: &mut [u64],
     use_residues: impl FnOnce(&mut [u64]) -> T,
 ) -> T {
-    struct ClearOnDrop<'a>(&'a mut [u64]);
-
-    impl Drop for ClearOnDrop<'_> {
-        fn drop(&mut self) {
-            self.0.zeroize();
-        }
-    }
-
     let guard = ClearOnDrop(residues);
     use_residues(guard.0)
+}
+
+/// Lends a conversion buffer with the same cleanup rules as
+/// [`with_temporary_residues`]. Include unused bytes in the supplied slice.
+/// Copy a completed output to caller-owned storage only after conversion succeeds.
+pub fn with_temporary_bytes<T>(bytes: &mut [u8], use_bytes: impl FnOnce(&mut [u8]) -> T) -> T {
+    let guard = ClearOnDrop(bytes);
+    use_bytes(guard.0)
 }
 
 // For bound = q or 2q, value < 2·bound ≤ 4q < 2⁶⁴. Compute both candidates

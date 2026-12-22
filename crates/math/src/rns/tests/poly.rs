@@ -46,10 +46,46 @@
 //! let escaped = with_temporary_residues(&mut residues, |r| &r[0]);
 //! assert_eq!(*escaped, 7);
 //! ```
+//!
+//! A consumer can keep an explicit output, but cannot keep the product's storage.
+//!
+//! ```rust
+//! use plico_math::rns::{NegacyclicNtt, PolyError};
+//! fn first(t: &NegacyclicNtt<'_>, a: &mut [u64], b: &mut [u64]) -> Result<u64, PolyError> {
+//!     t.with_temporary_product(a, b, |_, _| Ok(()), |p| Ok(p.residues()[0]))
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use plico_math::rns::{NegacyclicNtt, PolyError};
+//! fn escape<'a>(t: &NegacyclicNtt<'_>, a: &'a mut [u64], b: &'a mut [u64]) -> Result<&'a [u64], PolyError> {
+//!     t.with_temporary_product(a, b, |_, _| Ok(()), |p| Ok(p.residues()))
+//! }
+//! ```
+//!
+//! The two operands must be disjoint.
+//!
+//! ```compile_fail,E0499
+//! use plico_math::rns::{NegacyclicNtt, PolyError};
+//! fn overlap(t: &NegacyclicNtt<'_>, r: &mut [u64]) -> Result<(), PolyError> {
+//!     t.with_temporary_product(r, r, |_, _| Ok(()), |_| Ok(()))
+//! }
+//! ```
+//!
+//! Conversion storage has the same lifetime restriction.
+//!
+//! ```compile_fail
+//! use plico_math::rns::with_temporary_bytes;
+//! let mut storage = [0; 8];
+//! let escaped = with_temporary_bytes(&mut storage, |bytes| &bytes[..]);
+//! ```
 
 extern crate alloc;
 
-use crate::rns::{Modulus, NegacyclicNtt, Ntt, Poly, PolyError, Ring, with_temporary_residues};
+use crate::rns::{
+    Modulus, NegacyclicNtt, Ntt, Poly, PolyError, Ring, with_temporary_bytes,
+    with_temporary_residues,
+};
 use alloc::{vec, vec::Vec};
 
 const LEFT: [u64; 16] = [16, 0, 0, 0, 0, 0, 0, 15, 14, 0, 0, 0, 0, 0, 0, 13];
@@ -700,4 +736,197 @@ fn temporary_residues_clear_during_unwinding() {
     }));
     assert!(result.is_err());
     assert_eq!(residues, [0; 16]);
+}
+
+#[test]
+fn temporary_product_checks_both_capacities_before_filling() {
+    let basis = [17, 97].map(modulus);
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 16];
+    let transform = NegacyclicNtt::new(ring, &[3, 18], &mut table).unwrap();
+    let mut left = [u64::MAX; 18];
+    let mut right = [u64::MAX; 20];
+    for (a, b) in [(15, 16), (16, 15), (0, 0)] {
+        let result = transform.with_temporary_product(
+            &mut left[..a],
+            &mut right[..b],
+            |_, _| panic!("short operand was filled"),
+            |_| -> Result<(), PolyError> { panic!("short operand was used") },
+        );
+        assert_eq!(result, Err(PolyError::WrongLength));
+        assert_eq!(left, [u64::MAX; 18]);
+        assert_eq!(right, [u64::MAX; 20]);
+    }
+
+    for extra in [0, 2] {
+        right.fill(u64::MAX);
+        let start = left[1..].as_ptr();
+        let result: Result<_, PolyError> = transform.with_temporary_product(
+            &mut left[1..17],
+            &mut right[1..17 + extra],
+            |a, b| {
+                assert_eq!(a, [0; 16]);
+                assert_eq!(b, [0; 16]);
+                for i in [0, 8] {
+                    a[i + 7] = 1;
+                    b[i + 1] = 1;
+                }
+                Ok(())
+            },
+            |product| {
+                assert_eq!(product.residues().as_ptr(), start);
+                // X⁷ · X = −1 in each limb.
+                let mut expected = [0; 16];
+                expected[0] = 16;
+                expected[8] = 96;
+                assert_eq!(product.residues(), expected);
+                Ok(product.residues()[8])
+            },
+        );
+        assert_eq!(result, Ok(96));
+        assert_eq!(left[1..17], [0; 16]);
+        assert!(right[1..17 + extra].iter().all(|&x| x == 0));
+        assert_eq!(
+            [left[0], left[17], right[0], right[17 + extra]],
+            [u64::MAX; 4]
+        );
+    }
+}
+
+#[test]
+fn temporary_product_clears_failed_inputs_and_partial_conversions_before_reuse() {
+    #[derive(PartialEq)]
+    enum Stop {
+        Fill,
+        BadLeft,
+        BadRight,
+        Product,
+        Conversion,
+        Success,
+    }
+    use Stop::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Error {
+        Arithmetic(PolyError),
+        Cancelled,
+        Conversion,
+    }
+
+    impl From<PolyError> for Error {
+        fn from(error: PolyError) -> Self {
+            Self::Arithmetic(error)
+        }
+    }
+
+    let basis = [17, 97].map(modulus);
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 16];
+    let transform = NegacyclicNtt::new(ring, &[3, 18], &mut table).unwrap();
+    let mut left = [0; 17];
+    let mut right = [0; 19];
+    let mut staging = [0xa5; 21];
+    for stop in [Fill, BadLeft, BadRight, Product, Conversion, Success] {
+        left.fill(u64::MAX);
+        right.fill(u64::MAX);
+        staging.fill(0xa5);
+        let mut output = [0xff; 16];
+        let result = transform.with_temporary_product(
+            &mut left,
+            &mut right,
+            |a, b| {
+                a.copy_from_slice(&LEFT);
+                if stop == Fill {
+                    return Err(Error::Cancelled);
+                }
+                b.copy_from_slice(&RIGHT);
+                if stop == BadLeft {
+                    a[15] = 97;
+                }
+                if stop == BadRight {
+                    b[15] = 97;
+                }
+                Ok(())
+            },
+            |product| {
+                if stop == Product {
+                    return Err(Error::Cancelled);
+                }
+                // Test conversion only: both primes fit in one byte. Publish
+                // the caller-owned output only after the final byte succeeds.
+                with_temporary_bytes(&mut staging[1..20], |bytes| {
+                    for (i, &x) in product.residues().iter().enumerate() {
+                        bytes[i] = u8::try_from(x).map_err(|_| Error::Conversion)?;
+                        if stop == Conversion && i == 14 {
+                            return Err(Error::Conversion);
+                        }
+                    }
+                    output.copy_from_slice(&bytes[..16]);
+                    Ok(())
+                })
+            },
+        );
+        let expected = match stop {
+            Fill | Product => Err(Error::Cancelled),
+            BadLeft | BadRight => Err(Error::Arithmetic(PolyError::NonCanonicalResidue)),
+            Conversion => Err(Error::Conversion),
+            Success => Ok(()),
+        };
+        assert_eq!(result, expected);
+        assert_eq!(left, [0; 17]);
+        assert_eq!(right, [0; 19]);
+        assert_eq!([staging[0], staging[20]], [0xa5; 2]);
+        if matches!(stop, Conversion | Success) {
+            assert_eq!(staging[1..20], [0; 19]);
+        } else {
+            assert_eq!(staging[1..20], [0xa5; 19]);
+        }
+        if stop == Success {
+            // Only degrees 0, 7 and 14 occur. X¹⁴ = −X⁶ gives −60 and −117.
+            assert_eq!(output, [15, 0, 0, 0, 0, 0, 8, 9, 84, 0, 0, 0, 0, 0, 77, 10]);
+        } else {
+            assert_eq!(output, [0xff; 16]);
+        }
+    }
+}
+
+#[cfg(panic = "unwind")]
+#[test]
+fn temporary_product_clears_during_unwinding() {
+    extern crate std;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let basis = [modulus(17)];
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 8];
+    let transform = NegacyclicNtt::new(ring, &[3], &mut table).unwrap();
+    for during_fill in [true, false] {
+        let mut left = [u64::MAX; 9];
+        let mut right = [u64::MAX; 9];
+        let mut staging = [0xa5; 10];
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            transform.with_temporary_product(
+                &mut left,
+                &mut right,
+                |a, b| {
+                    a.fill(2);
+                    b.fill(3);
+                    if during_fill {
+                        panic!("fill cancelled");
+                    }
+                    Ok(())
+                },
+                |_| -> Result<(), PolyError> {
+                    with_temporary_bytes(&mut staging, |bytes| {
+                        bytes[..8].fill(42);
+                        panic!("conversion cancelled");
+                    })
+                },
+            )
+        }));
+        assert!(result.is_err());
+        assert_eq!(left, [0; 9]);
+        assert_eq!(right, [0; 9]);
+        assert_eq!(staging, if during_fill { [0xa5; 10] } else { [0; 10] });
+    }
 }

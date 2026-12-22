@@ -75,8 +75,11 @@ including optional dependencies and target backends. WASM and RV32 use a
 best-effort mask fallback. Repeat the [code generation checks][cleanup].
 
 Polynomial import scans every word after checking length. Dropping a scalar
-clears one word. Scoped cleanup writes the entire slice. A `Poly` only
-borrows storage: clearing it on drop would also erase retained results.
+clears one word. A `Poly` borrows storage: clearing it on drop would also erase
+retained results. Instead, [temporary products][temporary] check both capacities
+before borrowing the buffers for cleanup. Zeroing both active prefixes costs
+two extra writes per coefficient per limb and lets callers fill sparse inputs.
+The guards stay outside the callbacks and clear the full slices, including tails.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
 
@@ -85,14 +88,15 @@ borrows storage: clearing it on drop would also erase retained results.
 [reference]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
 [deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
 [probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328
-[reduce]: ../../crates/math/src/rns/mod.rs#L109-L124
-[mul]: ../../crates/math/src/rns/mod.rs#L187-L195
+[reduce]: ../../crates/math/src/rns/mod.rs#L118-L133
+[mul]: ../../crates/math/src/rns/mod.rs#L196-L204
 [ring]: ../../crates/math/src/rns/poly.rs
-[addition]: ../../crates/math/src/rns/tests/poly.rs#L158-L167
+[addition]: ../../crates/math/src/rns/tests/poly.rs#L194-L203
 [transform]: ../../crates/math/src/rns/poly/ntt.rs
+[temporary]: ../../crates/math/src/rns/poly/ntt.rs#L57-L92
 [fork]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/ntt/native.rs#L60-L157
-[vectors]: ../../crates/math/src/rns/tests/poly.rs#L355-L593
-[lazy]: ../../crates/math/src/rns/mod.rs#L126-L143
+[vectors]: ../../crates/math/src/rns/tests/poly.rs#L391-L629
+[lazy]: ../../crates/math/src/rns/mod.rs#L135-L152
 [checks]: ../qualification/ntt.md
 [cleanup]: ../qualification/ntt.md#corrections-and-cleanup
 [cmov]: https://github.com/RustCrypto/utils/tree/5c7e4f9bb31af81bf766360e836b6d633b84dbff/cmov

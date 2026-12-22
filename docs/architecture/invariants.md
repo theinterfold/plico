@@ -12,9 +12,9 @@ the coefficient and limb order and choose the roots required by their protocol.
 | A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits and scan every word after checking length. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. [Count][scan] invalid words across limbs. |
 | A3 | Bound sums, products and carries before narrowing. Use one conditional subtraction for each correction at `q` or `2q`. | [Verify][estimate] `0 ≤ ab − kq < 2q` at full width, including [lazy `a < 2q`][lazy] with `b < q`. [Check both correction ranges][fold]. |
 | A4 | Add coefficients and multiply evaluations in matching order. Invert with the original transform. | [Reject mixed forms][forms] at compile time. [Reject a permutation][order] before any write. Require [`X⁷·X = −1`][product] and [signed convolution][convolution]. |
-| A8 | Public parameters fix the transform schedule and table size: `n` words per limb, shared by both directions, with no scratch buffers. | [Reject][setup] degree four, wrong lengths, ineligible primes, composites and invalid roots before writing the table. [Check operation counts][qualification] for zero, maximal, sparse and dense inputs. |
+| A8 | Public parameters fix the transform schedule. One table and two disjoint operands each need `n` words per limb. No extra scratch. | [Check slice bounds][size], [setup][setup] and [both capacities][capacity] before writing. Check [operation counts][qualification] and [build without an allocator][workspace]. |
 | A10 | Fixed roots determine the ordered evaluation slots and canonical outputs. | [Check][points] the image of `X` and a supplied inverse vector. [Repeat][profiles] across the profile and auxiliary primes. |
-| A12 | Drop clears the stored scalar word. `with_temporary_residues` clears its entire slice on return and unwinding. | [Require scalar drop][drop] and [review stores][qualification]. [Reject an escaping borrow][escape]. [Check both operands and unused words][clear] after success, rejection, early return and supported unwinding. |
+| A12 | Drop clears the stored scalar word. Temporary scopes clear entire residue and byte slices on return, error or Rust unwinding. Product cleanup starts once both buffers fit. | [Require scalar drop][drop] and [review stores][qualification]. [Reject overlap and escaping borrows][escape]. [Check reuse][clear] and [stop during fill, after multiplication or during conversion][lifecycle]. |
 
 ### A3: multiplication and reduction
 
@@ -122,17 +122,21 @@ the entire prefix is zero.
 [scalar tests]: ../../crates/math/src/rns/tests/rns.rs
 [polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
 [forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L32
-[escape]: ../../crates/math/src/rns/tests/poly.rs#L34-L48
-[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L266-L287
-[import]: ../../crates/math/src/rns/tests/poly.rs#L192-L222
-[setup]: ../../crates/math/src/rns/tests/poly.rs#L289-L321
-[product]: ../../crates/math/src/rns/tests/poly.rs#L323-L353
-[points]: ../../crates/math/src/rns/tests/poly.rs#L355-L387
-[order]: ../../crates/math/src/rns/tests/poly.rs#L389-L452
-[convolution]: ../../crates/math/src/rns/tests/poly.rs#L454-L494
-[profiles]: ../../crates/math/src/rns/tests/poly.rs#L496-L593
-[scan]: ../../crates/math/src/rns/tests/poly.rs#L595-L609
-[clear]: ../../crates/math/src/rns/tests/poly.rs#L611-L703
+[escape]: ../../crates/math/src/rns/tests/poly.rs#L34-L81
+[size]: ../../crates/math/src/rns/tests/poly.rs#L205-L226
+[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L302-L323
+[import]: ../../crates/math/src/rns/tests/poly.rs#L228-L258
+[setup]: ../../crates/math/src/rns/tests/poly.rs#L325-L357
+[product]: ../../crates/math/src/rns/tests/poly.rs#L359-L389
+[points]: ../../crates/math/src/rns/tests/poly.rs#L391-L423
+[order]: ../../crates/math/src/rns/tests/poly.rs#L425-L488
+[convolution]: ../../crates/math/src/rns/tests/poly.rs#L490-L530
+[profiles]: ../../crates/math/src/rns/tests/poly.rs#L532-L629
+[scan]: ../../crates/math/src/rns/tests/poly.rs#L631-L645
+[clear]: ../../crates/math/src/rns/tests/poly.rs#L647-L739
+[capacity]: ../../crates/math/src/rns/tests/poly.rs#L741-L794
+[lifecycle]: ../../crates/math/src/rns/tests/poly.rs#L796-L932
+[workspace]: ../qualification/ntt.md#temporary-products
 [fold]: ../../crates/math/src/rns/tests/rns.rs#L193-L202
 [drop]: ../../crates/math/src/rns/tests/rns.rs#L204-L210
 [qualification]: ../qualification/ntt.md#corrections-and-cleanup
