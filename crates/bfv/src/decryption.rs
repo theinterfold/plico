@@ -8,7 +8,9 @@ use crate::{
     opening::{Opening, Slot},
     sharing::Committee,
 };
-use plico_math::rns::{BoundedProduct, Coeff, Ntt, Poly, PolyError, with_temporary_residues};
+use plico_math::rns::{
+    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, SplitProduct, with_temporary_residues,
+};
 
 #[cfg(feature = "v1")]
 #[path = "checked.rs"]
@@ -40,34 +42,61 @@ impl Evidence<'_> {
     /// `center(d) = center(c₀) + fold(center(c₁)·center(s)) + center(e) + q·r`.
     /// Same order as the full share. Keep both signs and all 128 bits.
     pub fn quotients(&self) -> impl ExactSizeIterator<Item = i128> + DoubleEndedIterator {
-        self.r
-            .iter()
-            .map(|&[lo, hi]| i128::from(lo) | (i128::from(hi) << 64))
+        self.r.iter().copied().map(signed)
     }
+}
+
+fn signed([lo, hi]: [u64; 2]) -> i128 {
+    i128::from(lo) | (i128::from(hi) << 64)
+}
+
+fn words(x: i128) -> [u64; 2] {
+    [x as u64, (x >> 64) as u64]
+}
+
+// Each product is below 2¹²³ in magnitude. Adding two centered terms
+// and at most 2³¹ times a centered remainder adds less than 2⁹³.
+// Thus both x and q·r = d−x fit i128 at each reduction.
+fn reduce(q: &Modulus, x: i128) -> Result<(i64, i128), PolyError> {
+    let (d, r) = q.centered_quotient(x)?;
+    if x + i128::from(q.value()) * r != i128::from(d) {
+        return Err(PolyError::BoundExceeded);
+    }
+    Ok((d, r))
 }
 
 /// Exact signed products for one ordered committee ring and public prefix width.
 pub struct Decryption<'a> {
     committee: Committee<'a>,
     product: BoundedProduct<'a>,
+    split: bool,
     width: usize,
 }
 
 impl<'a> Decryption<'a> {
     /// Build this plan and allocate [`Self::scratch_words`] before calling
     /// [`Opening::reserve`]. The two disjoint auxiliary primes must support
-    /// the same degree `n`. For `b = maxᵢ floor(qᵢ/2)`, their product must
-    /// exceed `2n·b²` or construction returns [`PolyError::InsufficientWindow`].
+    /// the same degree `n`. For `b = maxᵢ floor(qᵢ/2)`, use one product
+    /// when `P > 2n·b²`, or two when `P > 2n·b·2³⁰`, where `P` is the
+    /// auxiliary product. Otherwise return [`PolyError::InsufficientWindow`].
     pub fn new(committee: Committee<'a>, aux: Ntt<'a>, width: usize) -> Result<Self, Error> {
         let ring = committee.ring;
         if width == 0 || width > ring.degree() {
             return Err(Error::InvalidContext);
         }
         let bound = ring.moduli().iter().map(|m| m.value() / 2).max().unwrap();
-        let product = BoundedProduct::new(ring, aux, bound, bound)?;
+        let (product, split) = match BoundedProduct::new(ring, aux, bound, bound) {
+            Ok(product) => (product, false),
+            Err(PolyError::InsufficientWindow) => (
+                BoundedProduct::new(ring, aux, SplitProduct::BOUND, bound)?,
+                true,
+            ),
+            Err(e) => return Err(e.into()),
+        };
         let ctx = Self {
             committee,
             product,
+            split,
             width,
         };
         if ctx.scratch_words() > isize::MAX as usize / 8 {
@@ -77,7 +106,8 @@ impl<'a> Decryption<'a> {
     }
 
     /// One residue and two quotient words per coefficient, plus one pair
-    /// of two-prime operands reused across limbs. Ring bounds `8nk` by isize::MAX.
+    /// of two-prime operands reused across limbs and digits. Ring bounds
+    /// `8nk` by isize::MAX.
     pub fn scratch_words(&self) -> usize {
         let ring = self.committee.ring;
         3 * ring.residue_count() + 4 * ring.degree()
@@ -111,25 +141,43 @@ impl<'a> Decryption<'a> {
                 let (share, work) = work.split_at_mut(size);
                 let (r, work) = work.split_at_mut(2 * size);
                 let (r, _) = r.as_chunks_mut::<2>();
-                let work = &mut work[..4 * ring.degree()];
+                let n = ring.degree();
+                let work = &mut work[..4 * n];
                 for (i, q) in ring.moduli().iter().enumerate() {
                     let mut terms = c0.centered_limb(i)?.zip(noise.centered_limb(i)?);
-                    let mut j = i * ring.degree();
-                    self.product.multiply_centered(c1, key, i, work, |x| {
-                        // |x| ≤ n·floor(q/2)² < 2^123. The two addends together
-                        // have magnitude < q < 2^62. With b=floor(q/2),
-                        // |q·r| ≤ n·b²+3b, so the exact check fits i128.
+                    let row = &mut r[i * n..][..n];
+                    let mut j = i * n;
+                    let mut finish = |dst: &mut [u64; 2], x: i128, carry: i128| {
                         let (a, e) = terms.next().unwrap();
-                        let sum = x + i128::from(a + e);
-                        let (d, h) = q.centered_quotient(sum)?;
-                        if sum + i128::from(q.value()) * h != i128::from(d) {
-                            return Err(PolyError::BoundExceeded);
-                        }
+                        let (d, h) = reduce(q, x + i128::from(a + e))?;
                         share[j] = (d + i64::from(d < 0) * q.value() as i64) as u64;
-                        r[j] = [h as u64, (h >> 64) as u64];
+                        *dst = words(h + carry);
                         j += 1;
                         Ok(())
-                    })?;
+                    };
+                    if self.split {
+                        // Store H in the eventual quotient slot. If dₕ=H+q·rₕ,
+                        // reduce L+B·dₕ+c₀+e and add B·rₕ to its quotient.
+                        // |rₕ| ≤ n·2³⁰/2+1, n ≤ 2³², B=2³¹. The combined
+                        // quotient fits i128 even when B·H+L would overflow.
+                        let b = i128::from(SplitProduct::RADIX);
+                        self.product
+                            .multiply_centered_split(c1, key, i, work, |k, part| {
+                                match part {
+                                    SplitProduct::High(x) => row[k] = words(x),
+                                    SplitProduct::Low(x) => {
+                                        let (d, h) = reduce(q, signed(row[k]))?;
+                                        finish(&mut row[k], x + b * i128::from(d), b * h)?;
+                                    }
+                                }
+                                Ok(())
+                            })?;
+                    } else {
+                        let mut out = row.iter_mut();
+                        self.product.multiply_centered(c1, key, i, work, |x| {
+                            finish(out.next().unwrap(), x, 0)
+                        })?;
+                    }
                 }
                 consume(Evidence {
                     noise,
