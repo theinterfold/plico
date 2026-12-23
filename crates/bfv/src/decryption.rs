@@ -54,6 +54,10 @@ pub struct Decryption<'a> {
 }
 
 impl<'a> Decryption<'a> {
+    /// Build this plan and allocate [`Self::scratch_words`] before calling
+    /// [`Opening::reserve`]. The two disjoint auxiliary primes must support
+    /// the same degree `n`. For `b = maxᵢ floor(qᵢ/2)`, their product must
+    /// exceed `2n·b²` or construction returns [`PolyError::InsufficientWindow`].
     pub fn new(committee: Committee<'a>, aux: Ntt<'a>, width: usize) -> Result<Self, Error> {
         let ring = committee.ring;
         if width == 0 || width > ring.degree() {

@@ -163,9 +163,16 @@ fn prepared_limbs_keep_their_order_and_bounds() {
         Ok(())
     })
     .unwrap();
-    // Same auxiliary primes do not establish the order or the lifting window.
-    for (transform, bound) in [(&reversed, 3), (&ntt, 2)] {
-        let other = BoundedProduct::new(ring, transform, bound, 1).unwrap();
+    // Equal auxiliary primes do not establish ciphertext limb order, root
+    // order or the lifting window. Limb 0 must still belong to modulus 113.
+    let swapped = [m(193), m(113)];
+    for (source, transform, bound) in [
+        (Ring::new(8, &swapped).unwrap(), &ntt, 3),
+        (ring, &reversed, 3),
+        (ring, &ntt, 2),
+    ] {
+        let other = BoundedProduct::new(source, transform, bound, 1).unwrap();
+        scratch.fill(42);
         assert!(
             other
                 .with_factor(&x, &mut [0; 16], |f| f.multiply_prepared(
@@ -176,6 +183,7 @@ fn prepared_limbs_keep_their_order_and_bounds() {
                 ))
                 .is_err()
         );
+        assert_eq!(scratch, [0; 17]);
     }
 }
 

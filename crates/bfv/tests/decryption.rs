@@ -22,6 +22,20 @@ fn reserve<'a>(group: Committee<'a>, noise: &'a mut [u64]) -> Opening<'a> {
 }
 
 #[test]
+fn insufficient_product_window_fails_before_reservation() {
+    let fields = [modulus(257)];
+    let ring = Ring::new(8, &fields).unwrap();
+    let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
+    let mut basis = Basis::new(8, &[17, 97]);
+    // Even 8 products of 1 and 128 can exceed floor(17·97/2) = 824.
+    // Reject the plan without consulting a ciphertext or taking a noise slot.
+    assert!(matches!(
+        Decryption::new(group, &basis.transform(), 3),
+        Err(Error::Arithmetic(PolyError::InsufficientWindow))
+    ));
+}
+
+#[test]
 fn folded_share_and_native_prefix_use_the_same_coefficients() {
     let fields = [17, 97].map(modulus);
     let ring = Ring::new(8, &fields).unwrap();
@@ -236,14 +250,27 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
             .is_err()
     );
     let output = h.check_output(record, ct, digest).unwrap();
-    for (k, short) in [(&foreign, 0), (&key, 1)] {
+    // Both components and their commitment can be valid in another ring.
+    // Deferring the ring check until `open` would spend the reservation.
+    let foreign_zero = other.import_coeffs(&b).unwrap();
+    let foreign_ct = [&foreign, &foreign_zero];
+    let foreign_record = Output {
+        commitment: h.ciphertext(v1::Basis::Threshold, foreign_ct).unwrap(),
+        ..record
+    };
+    let foreign_output = h.check_output(foreign_record, foreign_ct, digest).unwrap();
+    for (k, ct, short) in [
+        (&foreign, &output, 0),
+        (&key, &foreign_output, 0),
+        (&key, &output, 1),
+    ] {
         noise.copy_from_slice(&a);
         let shares = h
             .check_aggregates(SLOT, k, &mut noise, |_, _| true)
             .unwrap();
         let result = dec.open_checked::<()>(
             shares,
-            &output,
+            ct,
             &mut work[short..],
             |_, _| panic!(),
             |_| panic!(),
