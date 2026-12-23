@@ -9,7 +9,8 @@ use crate::{
     sharing::Committee,
 };
 use plico_math::rns::{
-    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, SplitProduct, with_temporary_residues,
+    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, ProductDigits, SplitProduct,
+    with_temporary_residues,
 };
 
 #[cfg(feature = "v1")]
@@ -54,9 +55,8 @@ fn words(x: i128) -> [u64; 2] {
     [x as u64, (x >> 64) as u64]
 }
 
-// Each product is below 2¹²³ in magnitude. Adding two centered terms
-// and at most 2³¹ times a centered remainder adds less than 2⁹³.
-// Thus both x and q·r = d−x fit i128 at each reduction.
+// The direct plan leaves room for c₀, e and d. A split product or
+// one mixed-radix step is below 2¹²³ + 2⁹³, so q·r = d−x also fits.
 fn reduce(q: &Modulus, x: i128) -> Result<(i64, i128), PolyError> {
     let (d, r) = q.centered_quotient(x)?;
     if x + i128::from(q.value()) * r != i128::from(d) {
@@ -65,17 +65,37 @@ fn reduce(q: &Modulus, x: i128) -> Result<(i64, i128), PolyError> {
     Ok((d, r))
 }
 
+// If d = x + q·r, centering p·d + digit with quotient h gives r' = p·r + h.
+// Each prefix is the full product rounded after division by the remaining
+// radices. Thus |r'| ≤ n·q/4+1 and |p·r| ≤ |r'|+|h| < 2⁹⁴ (n ≤ 2³²).
+fn reduce_digits(q: &Modulus, digits: ProductDigits<'_>) -> Result<(i64, i128), PolyError> {
+    let (mut d, mut r) = (0_i64, 0_i128);
+    for (p, digit) in digits {
+        let p = i128::from(p);
+        let (next, h) = reduce(q, p * i128::from(d) + i128::from(digit))?;
+        d = next;
+        r = p * r + h;
+    }
+    Ok((d, r))
+}
+
 /// Exact signed products for one ordered committee ring and public prefix width.
 pub struct Decryption<'a> {
     committee: Committee<'a>,
     product: BoundedProduct<'a>,
-    split: bool,
+    plan: Plan,
     width: usize,
+}
+
+enum Plan {
+    Direct,
+    Wide,
+    Split,
 }
 
 impl<'a> Decryption<'a> {
     /// Build this plan and allocate [`Self::scratch_words`] before calling
-    /// [`Opening::reserve`]. The two disjoint auxiliary primes must support
+    /// [`Opening::reserve`]. All disjoint auxiliary primes must support
     /// the same degree `n`. For `b = maxᵢ floor(qᵢ/2)`, use one product
     /// when `P > 2n·b²`, or two when `P > 2n·b·2³⁰`, where `P` is the
     /// auxiliary product. Otherwise return [`PolyError::InsufficientWindow`].
@@ -85,18 +105,22 @@ impl<'a> Decryption<'a> {
             return Err(Error::InvalidContext);
         }
         let bound = ring.moduli().iter().map(|m| m.value() / 2).max().unwrap();
-        let (product, split) = match BoundedProduct::new(ring, aux, bound, bound) {
-            Ok(product) => (product, false),
+        let b = u128::from(bound);
+        let (product, plan) = match BoundedProduct::new(ring, aux, bound, bound) {
+            Ok(product) => {
+                let direct = b * b <= (i128::MAX as u128 - 3 * b) / ring.degree() as u128;
+                (product, if direct { Plan::Direct } else { Plan::Wide })
+            }
             Err(PolyError::InsufficientWindow) => (
                 BoundedProduct::new(ring, aux, SplitProduct::BOUND, bound)?,
-                true,
+                Plan::Split,
             ),
             Err(e) => return Err(e.into()),
         };
         let ctx = Self {
             committee,
             product,
-            split,
+            plan,
             width,
         };
         if ctx.scratch_words() > isize::MAX as usize / 8 {
@@ -105,12 +129,11 @@ impl<'a> Decryption<'a> {
         Ok(ctx)
     }
 
-    /// One residue and two quotient words per coefficient, plus one pair
-    /// of two-prime operands reused across limbs and digits. Ring bounds
-    /// `8nk` by isize::MAX.
+    /// One residue and two quotient words per coefficient, plus two operands
+    /// reused across limbs and digits: `3nk + 2nm` for `m` auxiliary primes.
     pub fn scratch_words(&self) -> usize {
         let ring = self.committee.ring;
-        3 * ring.residue_count() + 4 * ring.degree()
+        3 * ring.residue_count() + 2 * self.product.operand_words()
     }
 
     /// Consume the reservation even on failure. Check slot, target and noise
@@ -142,7 +165,7 @@ impl<'a> Decryption<'a> {
                 let (r, work) = work.split_at_mut(2 * size);
                 let (r, _) = r.as_chunks_mut::<2>();
                 let n = ring.degree();
-                let work = &mut work[..4 * n];
+                let work = &mut work[..2 * self.product.operand_words()];
                 for (i, q) in ring.moduli().iter().enumerate() {
                     let mut terms = c0.centered_limb(i)?.zip(noise.centered_limb(i)?);
                     let row = &mut r[i * n..][..n];
@@ -155,28 +178,36 @@ impl<'a> Decryption<'a> {
                         j += 1;
                         Ok(())
                     };
-                    if self.split {
-                        // Store H in the eventual quotient slot. If dₕ=H+q·rₕ,
-                        // reduce L+B·dₕ+c₀+e and add B·rₕ to its quotient.
-                        // |rₕ| ≤ n·2³⁰/2+1, n ≤ 2³², B=2³¹. The combined
-                        // quotient fits i128 even when B·H+L would overflow.
-                        let b = i128::from(SplitProduct::RADIX);
-                        self.product
-                            .multiply_centered_split(c1, key, i, work, |k, part| {
-                                match part {
-                                    SplitProduct::High(x) => row[k] = words(x),
-                                    SplitProduct::Low(x) => {
-                                        let (d, h) = reduce(q, signed(row[k]))?;
-                                        finish(&mut row[k], x + b * i128::from(d), b * h)?;
-                                    }
-                                }
-                                Ok(())
-                            })?;
-                    } else {
-                        let mut out = row.iter_mut();
-                        self.product.multiply_centered(c1, key, i, work, |x| {
+                    let mut out = row.iter_mut();
+                    match self.plan {
+                        Plan::Direct => self.product.multiply_centered(c1, key, i, work, |x| {
                             finish(out.next().unwrap(), x, 0)
-                        })?;
+                        })?,
+                        Plan::Wide => {
+                            self.product
+                                .multiply_centered_wide(c1, key, i, work, |digits| {
+                                    let (d, r) = reduce_digits(q, digits)?;
+                                    finish(out.next().unwrap(), i128::from(d), r)
+                                })?
+                        }
+                        Plan::Split => {
+                            // Store H in the eventual quotient slot. If dₕ=H+q·rₕ,
+                            // reduce L+B·dₕ+c₀+e and add B·rₕ to its quotient.
+                            // |rₕ| ≤ n·2³⁰/2+1, n ≤ 2³², B=2³¹. The combined
+                            // quotient fits i128 even when B·H+L would overflow.
+                            let b = i128::from(SplitProduct::RADIX);
+                            self.product
+                                .multiply_centered_split(c1, key, i, work, |k, part| {
+                                    match part {
+                                        SplitProduct::High(x) => row[k] = words(x),
+                                        SplitProduct::Low(x) => {
+                                            let (d, h) = reduce(q, signed(row[k]))?;
+                                            finish(&mut row[k], x + b * i128::from(d), b * h)?;
+                                        }
+                                    }
+                                    Ok(())
+                                })?;
+                        }
                     }
                 }
                 consume(Evidence {

@@ -56,7 +56,7 @@ before reconstruction and subtracting it afterwards gives the centered lift.
 
 ### D15: two different product bounds
 
-For degree `n` and coefficient bounds `A,B`, two auxiliary primes with product
+For degree `n` and coefficient bounds `A,B`, auxiliary primes with product
 `P > 2nAB` distinguish every signed coefficient. For a ciphertext product `X`,
 compute `r = center_Q(tX)` and reconstruct `(tX−r)/Q` modulo `P`. The middle
 component contains two cross terms. `P > tnQ` covers both after rounding.
@@ -92,8 +92,9 @@ all four output words and the [commitment vectors](../../crates/bfv/tests/commit
 
 For twelve rows under one recipient key, [`Transport::with_key`](../../crates/bfv/src/encryption.rs)
 checks and transforms the two public components once. Each row still authenticates
-its own label and message and transforms fresh coins. For `k` transport limbs,
-`4nk` additional words save `4k` forward prime transforms per subsequent row.
+its own label and message and transforms fresh coins. For `k` transport limbs
+and `m` auxiliary primes, `2mnk` additional words save `2mk` forward prime
+transforms per subsequent row.
 The caller can prepare once per distribution to keep one share matrix live.
 Use `encrypt` directly for isolated rows. A checked input cannot authorize a
 second partial decryption: each one consumes its own reserved noise share.
@@ -123,11 +124,28 @@ Otherwise write the centered ciphertext component as `c₁ = B·h + l` with
 `B = 2³¹`. Both digits have magnitude at most `2³⁰`. Require `P > 2n·2³⁰·b`
 before reservation. This costs one extra forward and inverse transform
 per auxiliary prime per limb. Both passes reuse the transformed key, the
-same two primes and the same scratch.
+same primes and the same scratch.
 
 Let `H = fold(h·s)` and `L = fold(l·s)`. Keep `H` in the quotient buffer.
 Center `H` as `dₕ = H + q·rₕ`, then center `L + B·dₕ + c₀ + e` to obtain
 `d` and `rₗ`. Substitution gives `r = B·rₕ + rₗ`. Each reduction fits
 `i128` even when `B·H + L` would overflow.
+
+### D25: lift a signed product from any number of primes
+
+Each transform prime is `1 mod 2n`. Starting at `c = 0`, update
+`c ← cp + ⌊p/(2n)⌋` for each prime `p`. This tracks `(P−1)/(2n)` until
+it exceeds `u128::MAX`, which already covers any two `u64` bounds multiplied
+together. The exact test is `c ≥ AB`.
+
+Keep the [two-prime lift](#d22-keep-the-exact-message-carry-and-lift-from-the-smaller-prime)
+for `i128` output. For the general lift, overwrite the inverse transform
+with the mixed-radix digits of `x + (P−1)/2`. Subtracting `⌊p/2⌋` from
+each digit gives the signed coefficient. This costs `O(nm²)` word operations
+for `m` primes and needs no extra table or wide integer allocation.
+
+Partial decryption can consume these digits directly. Given `d = x + qr`,
+center `pd + digit` with quotient `h`. The next quotient is `pr + h`.
+The share and quotient use `3nk` words; the two operands use `2nm` more.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

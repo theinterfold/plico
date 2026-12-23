@@ -3,7 +3,100 @@
 #[path = "../../../testing/fixtures.rs"]
 mod fixtures;
 use fixtures::{Basis, degrees, modulus, primes};
-use plico_math::rns::{BoundedProduct, Ring};
+use plico_math::rns::{BoundedProduct, PolyError, ProductDigits, Ring};
+
+#[test]
+fn narrow_lift_can_cross_the_endpoint_before_the_last_digit() {
+    // At X⁷, 8·(2⁶²−1)·(2⁶²+1) = 2¹²⁷−8. Its last digit modulo
+    // 97 is −39, so the preceding multiply exceeds i128::MAX by 32.
+    let ct = [modulus(7)];
+    let mut ps = primes(8, 62, 2);
+    ps.insert(0, 97);
+    let mut basis = Basis::new(8, &ps);
+    let t = basis.transform();
+    let (a, b) = ((1 << 62) - 1, (1 << 62) + 1);
+    let plan = BoundedProduct::new(Ring::new(8, &ct).unwrap(), &t, a, b).unwrap();
+    plan.with_factor(&[b as i64; 8], &mut [0; 24], |factor| {
+        for sign in [1, -1] {
+            let mut last = 0;
+            factor.multiply(&[sign * a as i64; 8], &mut [0; 24], |x| {
+                last = x;
+                Ok(())
+            })?;
+            assert_eq!(last, i128::from(sign) * (i128::MAX - 7));
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn wide_products_keep_every_digit_without_a_prime_count_limit() {
+    let ct = [modulus(7)];
+    let ring = Ring::new(8, &ct).unwrap();
+    // Three 44-bit primes have a product above 2¹²⁸, but below
+    // 16·(2⁶⁴−1)². Overflow of P alone must never admit this window.
+    let mut basis = Basis::new(8, &primes(8, 44, 3));
+    assert!(matches!(
+        BoundedProduct::new(ring, &basis.transform(), u64::MAX, u64::MAX),
+        Err(PolyError::InsufficientWindow)
+    ));
+
+    // Three large primes, many necessary small primes, and a basis
+    // longer than a byte can index. Neither P nor n·A·B fits u128.
+    for (bits, count) in [(62, 3), (17, 8), (17, 257)] {
+        let mut ps = primes(8, bits, count);
+        ps.swap(0, count - 1);
+        let mut basis = Basis::new(8, &ps);
+        let t = basis.transform();
+        let plan = BoundedProduct::new(ring, &t, u64::MAX, u64::MAX).unwrap();
+        let (a, b) = (i64::MIN, i64::MAX);
+        let mut storage = vec![0; plan.prepared_words().unwrap()];
+        let prepared = plan.prepare_left(&[a; 8], &mut storage).unwrap();
+        let mut right = vec![77; 8 * count + 1];
+        let mut work = vec![99; 8 * count + 1];
+        let cancelled = plan.with_factor(&[b; 8], &mut right, |factor| {
+            // Even the first narrow callback would expose a partial result.
+            assert_eq!(
+                factor.multiply(&[a; 8], &mut work, |_| panic!()),
+                Err(PolyError::BoundExceeded)
+            );
+            assert!(work.iter().all(|&x| x == 0));
+            for reuse in [false, true] {
+                let mut j = 0;
+                let check = |digits: ProductDigits<'_>| {
+                    let digits = digits.collect::<Vec<_>>();
+                    assert!(digits.iter().map(|&(p, _)| p).eq(ps.iter().rev().copied()));
+                    assert!(digits.iter().all(|&(p, d)| d.unsigned_abs() <= p / 2));
+                    // The centered digits imply |x| ≤ (P−1)/2. Check x mod
+                    // every prime independently: each residue is the sum
+                    // of j+1 positive products and 7−j negative wraps.
+                    for q in ps.iter().copied().map(i128::from) {
+                        let got = digits.iter().fold(0_i128, |x, &(p, d)| {
+                            (x * i128::from(p) + i128::from(d)).rem_euclid(q)
+                        });
+                        let term = i128::from(a) * i128::from(b) % q;
+                        assert_eq!(got, (term * (2 * j - 6)).rem_euclid(q));
+                    }
+                    j += 1;
+                    Ok(())
+                };
+                work.fill(99);
+                if reuse {
+                    factor.multiply_prepared_wide(&prepared, 0, &mut work, check)?;
+                } else {
+                    factor.multiply_wide(&[a; 8], &mut work, check)?;
+                }
+                assert_eq!(j, 8);
+                assert!(work.iter().all(|&x| x == 0));
+            }
+            work.fill(77);
+            factor.multiply_prepared_wide(&prepared, 0, &mut work, |_| Err(PolyError::WrongLength))
+        });
+        assert_eq!(cancelled, Err(PolyError::WrongLength));
+        assert!(work.iter().chain(&right).all(|&x| x == 0));
+    }
+}
 
 #[test]
 #[ignore = "full-degree transform and exact product sweep"]

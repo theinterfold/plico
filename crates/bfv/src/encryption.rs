@@ -59,6 +59,7 @@ pub struct Transport<'a> {
     scale: u64,
     error_bound: u8,
     words: usize,
+    key_words: usize,
 }
 
 /// One authenticated public key, borrowed inside [`Transport::with_key`].
@@ -107,7 +108,7 @@ pub(crate) fn check_key(ring: Ring<'_>, key: [&[i64]; 2]) -> Result<(), Error> {
 
 impl<'a> Transport<'a> {
     /// Each share modulus must fit in t. Every transport prime must exceed t.
-    /// The auxiliary pair must cover the exact centered key times ternary u.
+    /// The auxiliary product must cover the exact centered key times ternary u.
     pub fn new(
         committee: Committee<'a>,
         ntt: Ntt<'a>,
@@ -131,8 +132,11 @@ impl<'a> Transport<'a> {
         let max = ring.moduli().iter().map(Modulus::value).max().unwrap();
         let product = BoundedProduct::new(ring, aux, max / 2, 1)?;
         let size = ring.residue_count();
-        let words = (4 * size + 6 * n).max(size + n + decode_words(ring)?);
-        if words > isize::MAX as usize / 8 {
+        // Each ring and prepared operand already fits a slice of u64.
+        let encrypt = 4 * size + 2 * n + 2 * product.operand_words();
+        let words = encrypt.max(size + n + decode_words(ring)?);
+        let key_words = 2 * product.prepared_words()?;
+        if words.max(key_words) > isize::MAX as usize / 8 {
             return Err(PolyError::CapacityExceeded.into());
         }
         Ok(Self {
@@ -143,6 +147,7 @@ impl<'a> Transport<'a> {
             scale: product_mod(ring, t),
             error_bound,
             words,
+            key_words,
         })
     }
 
@@ -152,9 +157,9 @@ impl<'a> Transport<'a> {
         self.words
     }
 
-    /// Two components times two auxiliary primes, for every transport limb.
+    /// Two components across `k` transport and `m` auxiliary primes: `2kmn`.
     pub fn key_words(&self) -> usize {
-        4 * self.ntt.ring().residue_count()
+        self.key_words
     }
 
     /// Prepare one recipient's public key across rows. Authenticate its
@@ -283,7 +288,8 @@ impl<'a> Transport<'a> {
             let (z, buf) = buf.split_at_mut(n);
             let (ciphertext, buf) = buf.split_at_mut(2 * size);
             let (r, buf) = buf.split_at_mut(2 * size);
-            let (right, work) = buf[..4 * n].split_at_mut(2 * n);
+            let words = self.product.operand_words();
+            let (right, work) = buf[..2 * words].split_at_mut(words);
             for (j, &msg) in row.message.iter().enumerate() {
                 // Both factors are below t, so the carry is below t < 2^62.
                 let (carry, digit) = self.t.div_rem(u128::from(self.scale) * u128::from(msg));

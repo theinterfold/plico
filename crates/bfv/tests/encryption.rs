@@ -96,6 +96,49 @@ fn check_equations(row: &Row<'_>, w: &Evidence<'_>) {
 }
 
 #[test]
+fn transport_sizes_each_component_for_the_auxiliary_basis() {
+    with_row(|_, ring, row| {
+        let m = |q| Modulus::new(q).unwrap();
+        let fields = [m(17)];
+        let group = Committee::new(Ring::new(8, &fields).unwrap(), &[3, 1, 4, 2], 3, 2).unwrap();
+        let mut dt = [0; 16];
+        let ntt = NegacyclicNtt::new(ring, &[8, 35], &mut dt).unwrap();
+        // One 1009 prime suffices for 2·8·56. Extra limbs must change the
+        // stride of each prepared key component without changing the witness.
+        let primes = [1009, 241, 193, 257].map(m);
+        for count in [1, 4] {
+            let mut table = vec![0; 8 * count];
+            let aux = NegacyclicNtt::new(
+                Ring::new(8, &primes[..count]).unwrap(),
+                &[62, 44, 3, 2][..count],
+                &mut table,
+            )
+            .unwrap();
+            let tx = Transport::new(group, &ntt, &fields[0], &aux, 3).unwrap();
+            assert_eq!(tx.key_words(), 2 * 16 * count);
+            assert_eq!(tx.scratch_words(), 4 * 16 + 2 * 8 + 2 * 8 * count);
+            let mut work = vec![99; tx.scratch_words()];
+            let mut key = vec![99; tx.key_words() + 1];
+            let check = |w: Evidence<'_>| {
+                check_equations(&row, &w);
+                Ok(())
+            };
+            tx.encrypt(&row, &mut work, |_| true, check).unwrap();
+            tx.with_key(
+                [9; 32],
+                row.id.recipient,
+                row.key,
+                &mut key,
+                |_, _, _| true,
+                |pk| pk.encrypt([9; 32], &row, &mut work, |_| true, check),
+            )
+            .unwrap();
+            assert!(work.iter().chain(&key).all(|&x| x == 0));
+        }
+    })
+}
+
+#[test]
 fn prepared_key_checks_each_row_and_clears_on_failure() {
     with_row(|tx, _, row| {
         // Distinct limbs catch swapping components or reusing the first

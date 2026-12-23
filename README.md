@@ -5,7 +5,10 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
 
 - [`plico-math`](crates/math/src/rns) checks residues and polynomial rings. It
   provides negacyclic transforms, exact changes of residue basis and bounded
-  signed products.
+  signed products. [`BoundedProduct`](crates/math/src/rns/product.rs) accepts
+  any nonempty auxiliary basis of disjoint transform primes with product
+  `P > 2nAB` for coefficient bounds `A,B`. Its `*_wide` methods return signed
+  mixed-radix digits when a coefficient can exceed `i128`.
 - [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
   signed values, deals and transports shares, prepares partial decryptions
   and interpolates a selected quorum. The optional `v1` feature computes
@@ -24,7 +27,8 @@ let a caller verify aggregates and an output once, then reserve and open
 with the same borrowed values. Each opening consumes one noise slot. Build
 [`Decryption`](crates/bfv/src/decryption.rs) and size its scratch before
 reserving a slot. For maximum centered magnitude `b` and auxiliary prime
-product `P`, partial decryption uses one product per limb if `P > 2n·b²`.
+product `P`, partial decryption uses one product per limb if `P > 2n·b²`,
+including when the product exceeds `i128`.
 Otherwise it uses two products if `P > 2n·b·2³⁰` and rejects smaller windows.
 
 Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms

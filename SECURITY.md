@@ -40,9 +40,9 @@ clear refused inputs. `v1::Commitments::check_aggregates` takes responsibility
 for noise on entry; `CheckedAggregates` clears it even on refusal or cancellation.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
-error or Rust unwinding. This includes conversion bytes, products, projection,
-decoding, transport and partial decryption evidence. Fill temporary operands
-inside their scope.
+error or Rust unwinding. This includes conversion bytes, products and their
+mixed-radix digits, projection, decoding, transport and partial decryption
+evidence. Fill temporary operands inside their scope.
 If a capacity check fails, the caller still owns both buffers.
 
 V1 clears each packed integer, the field word passed to the sponge and the
