@@ -14,6 +14,7 @@
 
 mod safe;
 
+pub use crate::decryption::checked::{CheckedAggregates, CheckedOutput, Output};
 use crate::{Error, encryption::check_key, sharing::Committee};
 use ark_bn254::Fr;
 use ark_ff::PrimeField;

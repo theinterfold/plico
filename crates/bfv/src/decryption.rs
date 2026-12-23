@@ -8,7 +8,11 @@ use crate::{
     opening::{Opening, Slot},
     sharing::Committee,
 };
-use plico_math::rns::{BoundedProduct, Coeff, Ntt, Poly, PolyError, Ring, with_temporary_residues};
+use plico_math::rns::{BoundedProduct, Coeff, Ntt, Poly, PolyError, with_temporary_residues};
+
+#[cfg(feature = "v1")]
+#[path = "checked.rs"]
+pub(crate) mod checked;
 
 /// One full share and its integer witness, borrowed until delivery returns.
 pub struct Evidence<'a> {
@@ -44,7 +48,7 @@ impl Evidence<'_> {
 
 /// Exact signed products for one ordered committee ring and public prefix width.
 pub struct Decryption<'a> {
-    ring: Ring<'a>,
+    committee: Committee<'a>,
     product: BoundedProduct<'a>,
     width: usize,
 }
@@ -58,7 +62,7 @@ impl<'a> Decryption<'a> {
         let bound = ring.moduli().iter().map(|m| m.value() / 2).max().unwrap();
         let product = BoundedProduct::new(ring, aux, bound, bound)?;
         let ctx = Self {
-            ring,
+            committee,
             product,
             width,
         };
@@ -71,7 +75,8 @@ impl<'a> Decryption<'a> {
     /// One residue and two quotient words per coefficient, plus one pair
     /// of two-prime operands reused across limbs. Ring bounds `8nk` by isize::MAX.
     pub fn scratch_words(&self) -> usize {
-        3 * self.ring.residue_count() + 4 * self.ring.degree()
+        let ring = self.committee.ring;
+        3 * ring.residue_count() + 4 * ring.degree()
     }
 
     /// Consume the reservation even on failure. Check slot, target and noise
@@ -89,7 +94,7 @@ impl<'a> Decryption<'a> {
         if scratch.len() < self.scratch_words() {
             return Err(PolyError::WrongLength.into());
         }
-        let ring = self.ring;
+        let ring = self.committee.ring;
         with_temporary_residues(scratch, |work| {
             owner.consume(|slot, target, noise| {
                 if [c0.ring(), c1.ring(), key.ring(), noise.ring()] != [ring; 4] {

@@ -107,4 +107,13 @@ it already fits the larger one. Only the two borrowed views change order.
 The [paired dealer runs](https://github.com/theinterfold/plico/issues/25)
 measure each change separately, including sampling and witness delivery.
 
+### D23: check V1 inputs where they become immutable
+
+[`check_aggregates` and `check_output`](../../crates/bfv/src/checked.rs)
+charge the two aggregate hashes at aggregation and the ciphertext hash and
+byte digest at admission. The owners borrow the exact inputs without copying
+polynomials. A restore repeats the checks. `open_checked` consumes the noise
+owner and asks the caller to confirm current authority and reserve the pair.
+Every opening still computes the full share and its own prefix.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
