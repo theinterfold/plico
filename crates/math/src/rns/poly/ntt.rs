@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 use super::{Coeff, Modulus, Poly, PolyError, Ring};
+use crate::rns::{subtract_once, with_temporary_residues};
 
 /// Reusable negacyclic transform for public polynomials in one ordered ring.
 ///
@@ -51,6 +52,43 @@ impl<'r> NegacyclicNtt<'r> {
             }
         }
         Ok(Self { ring, roots, table })
+    }
+
+    /// Multiplies two temporary polynomials in place and lends the result to `consume`.
+    ///
+    /// Supply two disjoint work buffers of at least [`Ring::residue_count`] words
+    /// each. Short buffers return [`PolyError::WrongLength`] before either is
+    /// touched. Fill only inside `fill`, which receives two zeroed polynomials.
+    /// Both must be canonical in this transform's ring.
+    ///
+    /// Once admitted, both buffers (including unused tails) are cleared on return,
+    /// error or Rust unwinding. The right buffer is cleared before inversion.
+    /// The caller owns any copies or outputs made by either callback.
+    pub fn with_temporary_product<T, E: From<PolyError>>(
+        &self,
+        left: &mut [u64],
+        right: &mut [u64],
+        fill: impl FnOnce(&mut [u64], &mut [u64]) -> Result<(), E>,
+        consume: impl FnOnce(&Poly<'r, Coeff, &mut [u64]>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let count = self.ring.residue_count();
+        if left.len() < count || right.len() < count {
+            return Err(PolyError::WrongLength.into());
+        }
+        with_temporary_residues(left, |left| {
+            let product = with_temporary_residues(right, |right| -> Result<_, E> {
+                let (a, b) = (&mut left[..count], &mut right[..count]);
+                a.fill(0);
+                b.fill(0);
+                fill(a, b)?;
+                let a = self.ring.import_coeffs_mut(a)?;
+                let b = self.ring.import_coeffs_mut(b)?;
+                let mut x = a.into_ntt(self)?;
+                x.try_mul_assign(&b.into_ntt(self)?)?;
+                Ok(x)
+            })?;
+            consume(&product.into_coeffs())
+        })
     }
 }
 
@@ -162,8 +200,10 @@ impl Modulus {
     fn butterfly(&self, x: u64, y: u64) -> (u64, u64) {
         let bound = 2 * self.q;
         debug_assert!(x < bound && y < bound);
-        let fold = |v| if v >= bound { v - bound } else { v };
-        (fold(x + y), fold(x + bound - y))
+        (
+            subtract_once(x + y, bound),
+            subtract_once(x + bound - y, bound),
+        )
     }
 
     fn forward(&self, a: &mut [u64], table: &[u64]) {

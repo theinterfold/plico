@@ -189,3 +189,22 @@ fn lazy_products_allow_one_unreduced_operand() {
         }
     }
 }
+
+#[test]
+fn one_subtraction_covers_both_correction_ranges() {
+    for q in [2, 17, 1 << 61, (1 << 62) - 1] {
+        for bound in [q, 2 * q] {
+            for x in [0, bound - 1, bound, bound + 1, 2 * bound - 1] {
+                assert_eq!(super::subtract_once(x, bound), x % bound);
+            }
+        }
+    }
+}
+
+#[test]
+fn dropping_a_scalar_requires_cleanup_even_after_import() {
+    assert!(core::mem::needs_drop::<crate::rns::Residue<'_>>());
+    let modulus = Modulus::new(17).unwrap();
+    let x = modulus.import(16).unwrap();
+    assert_eq!(x.into_u64(), 16);
+}

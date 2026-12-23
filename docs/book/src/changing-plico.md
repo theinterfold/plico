@@ -58,6 +58,31 @@ For two moduli, supply two roots. `Ring::residue_count()` is 16 and
 `Ring::byte_len()` is 128 for each polynomial. `NegacyclicNtt::new` needs one
 separate table of the same size, shared by both directions and both operands.
 
+### Following the buffers through a failure
+
+For the two-modulus example, each worker needs two 128-byte operands. The
+workers can share the 128-byte table. With four workers that’s **1,152 bytes**
+of table and operand payload. Count input copies, conversions and retained
+outputs separately. This calculation gives no estimate of peak process memory.
+
+Ordinary imports leave the caller responsible for cleanup. For a temporary
+product, pass two disjoint buffers to [`with_temporary_product`][temporary].
+Try [shortening either by one word][capacity]: both stay untouched. With enough
+space, `fill` receives two zeroed 16-word slices. Plico clears the right buffer
+after pointwise multiplication and lends the result in the left to `consume`.
+
+The [failure test][clear] uses small public residues that each fit in one byte.
+Inside `consume`, it calls `with_temporary_bytes` and stops after byte 15 of 16.
+The test checks that all 19 conversion bytes and both full operand buffers
+are zero, including unused space. The caller’s output still holds its original
+pattern because the test copies into it only after conversion succeeds.
+Try writing directly to the output to see that check fail.
+
+For a correction at `q` or `2q`, Plico subtracts the bound and selects the
+original word on borrow. Review the generated instructions for the target.
+Matching coefficients and operation counts alone cannot establish
+constant-time execution.
+
 ## What a final correction can hide
 
 ### Barrett: check the stored reciprocal
@@ -92,6 +117,9 @@ Plico sets both shifts to 64 bits in Eq. (2) of
 by Mazonka, Thari Moopan and Maniatakos (GLSVLSI 2024).
 
 [shoup]: https://doi.org/10.1145/3649476.3660374
-[product]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L307-L337
-[ntt]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L57-L119
-[order]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L373-L406
+[product]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L359-L389
+[ntt]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L95-L157
+[order]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L425-L458
+[temporary]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/poly/ntt.rs#L57-L92
+[capacity]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L741-L794
+[clear]: https://github.com/theinterfold/plico/blob/main/crates/math/src/rns/tests/poly.rs#L796-L891

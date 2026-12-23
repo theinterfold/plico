@@ -27,6 +27,7 @@ Extract a crate only for isolation or a second consumer.
 | D10 | [Storage][ring] | Borrow the ordered basis and residues. Callers bound the basis length because allocation-free duplicate checks take quadratic time. |
 | D11 | [Coprimality][addition] | Check it where reconstruction requires it. Addition works over `[9, 15]`, which cannot distinguish `0` from `45`. |
 | [D12](#d12-one-table-for-both-directions) | Negacyclic NTT | Borrow a caller-supplied root per prime and one reusable table. Bind each evaluation to its transform. |
+| [D13](#d13-corrections-and-cleanup) | Residue handling | Use conditional moves for corrections. Clear owned scalar words on drop and borrowed temporary slices at the caller’s scope boundary. |
 
 ### D9: one reciprocal per modulus
 
@@ -60,6 +61,26 @@ scalar butterflies need four tables and separate setup. [Target checks][checks]
 favored a local kernel for table size, setup and browser time. The extraction
 was faster for repeated native transforms and used fewer guest instructions per pair.
 
+### D13: corrections and cleanup
+
+[RustCrypto `cmov` 0.5.4][cmov] supplies one selection per correction, including
+the `2q` butterfly fold. [RustCrypto `zeroize` 1.9.2][zeroize] preserves
+clearing writes. These narrow dependencies keep assembly and volatile writes
+outside Plico. Both are MIT OR Apache-2.0, pinned with features off, with no
+active transitive dependencies or build scripts. Keep their license notices
+when distributing them.
+
+The arithmetic maintainer reviews both pins on upgrade under [#4][origin],
+including optional dependencies and target backends. WASM and RV32 use a
+best-effort mask fallback. Repeat the [code generation checks][cleanup].
+
+Polynomial import scans every word after checking length. Dropping a scalar
+clears one word. A `Poly` borrows storage: clearing it on drop would also erase
+retained results. Instead, [temporary products][temporary] check both capacities
+before borrowing the buffers for cleanup. Zeroing both active prefixes costs
+two extra writes per coefficient per limb and lets callers fill sparse inputs.
+The guards stay outside the callbacks and clear the full slices, including tails.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
 
 [barrett]: https://doi.org/10.1007/3-540-47721-7_24
@@ -67,12 +88,17 @@ was faster for repeated native transforms and used fewer guest instructions per 
 [reference]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
 [deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
 [probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328
-[reduce]: ../../crates/math/src/rns/mod.rs#L68-L83
-[mul]: ../../crates/math/src/rns/mod.rs#L151-L159
+[reduce]: ../../crates/math/src/rns/mod.rs#L118-L133
+[mul]: ../../crates/math/src/rns/mod.rs#L196-L204
 [ring]: ../../crates/math/src/rns/poly.rs
-[addition]: ../../crates/math/src/rns/tests/poly.rs#L142-L151
+[addition]: ../../crates/math/src/rns/tests/poly.rs#L194-L203
 [transform]: ../../crates/math/src/rns/poly/ntt.rs
+[temporary]: ../../crates/math/src/rns/poly/ntt.rs#L57-L92
 [fork]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/ntt/native.rs#L60-L157
-[vectors]: ../../crates/math/src/rns/tests/poly.rs#L339-L577
-[lazy]: ../../crates/math/src/rns/mod.rs#L85-L102
+[vectors]: ../../crates/math/src/rns/tests/poly.rs#L391-L629
+[lazy]: ../../crates/math/src/rns/mod.rs#L135-L152
 [checks]: ../qualification/ntt.md
+[cleanup]: ../qualification/ntt.md#corrections-and-cleanup
+[cmov]: https://github.com/RustCrypto/utils/tree/5c7e4f9bb31af81bf766360e836b6d633b84dbff/cmov
+[zeroize]: https://github.com/RustCrypto/utils/tree/c66481d9952cb8f363e7140c7122e3d238581ca6/zeroize
+[origin]: https://github.com/theinterfold/plico/issues/4

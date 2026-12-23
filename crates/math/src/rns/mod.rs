@@ -2,7 +2,9 @@
 
 mod poly;
 
+use cmov::Cmov;
 pub use poly::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
+use zeroize::Zeroize;
 
 /// A public input failed a range or compatibility check.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,10 +34,58 @@ impl Eq for Modulus {}
 
 /// A public value in `[0, q)`. Binary operations check modulus equality by
 /// value and return a residue borrowing the left operand's modulus.
+/// Drop clears the stored word. The caller owns any input or exported copy.
 #[must_use]
 pub struct Residue<'m> {
     modulus: &'m Modulus,
     value: u64,
+}
+
+impl Drop for Residue<'_> {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
+}
+
+// Keep the guard outside the callback so a caller can only borrow its storage.
+struct ClearOnDrop<'a, T: Zeroize + ?Sized>(&'a mut T);
+
+impl<T: Zeroize + ?Sized> Drop for ClearOnDrop<'_, T> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// Lends the entire initialized slice to `use_residues`, then zeroes it in place.
+/// Enter the scope before filling or importing temporary polynomials. Split the
+/// slice inside the scope to cover both operands, including any unused words.
+///
+/// Cleanup runs on return (including `Err`) and Rust unwinding. It cannot run
+/// after an abort, trap or forced termination. Callers own any copies they make,
+/// storage outside this slice and any values returned from the scope.
+pub fn with_temporary_residues<T>(
+    residues: &mut [u64],
+    use_residues: impl FnOnce(&mut [u64]) -> T,
+) -> T {
+    let guard = ClearOnDrop(residues);
+    use_residues(guard.0)
+}
+
+/// Lends a conversion buffer with the same cleanup rules as
+/// [`with_temporary_residues`]. Include unused bytes in the supplied slice.
+/// Copy a completed output to caller-owned storage only after conversion succeeds.
+pub fn with_temporary_bytes<T>(bytes: &mut [u8], use_bytes: impl FnOnce(&mut [u8]) -> T) -> T {
+    let guard = ClearOnDrop(bytes);
+    use_bytes(guard.0)
+}
+
+// For bound = q or 2q, value < 2·bound ≤ 4q < 2⁶⁴. Compute both candidates
+// even on underflow and select the original word on borrow.
+fn subtract_once(value: u64, bound: u64) -> u64 {
+    debug_assert!(value < 2 * bound);
+    let (mut difference, borrow) = value.overflowing_sub(bound);
+    difference.cmovnz(&value, u8::from(borrow));
+    difference
 }
 
 impl Modulus {
@@ -112,12 +162,7 @@ impl Modulus {
 
     // One correction suffices for [0, 2q), including a+q−b and q−a for canonical inputs.
     fn reduce_once(&self, value: u64) -> u64 {
-        debug_assert!(value < 2 * self.q);
-        if value >= self.q {
-            value - self.q
-        } else {
-            value
-        }
+        subtract_once(value, self.q)
     }
 }
 
