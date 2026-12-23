@@ -98,4 +98,13 @@ The caller can prepare once per distribution to keep one share matrix live.
 Use `encrypt` directly for isolated rows. A checked input cannot authorize a
 second partial decryption: each one consumes its own reserved noise share.
 
+### D22: keep the exact message carry and lift from the smaller prime
+
+Encryption needs both the quotient and remainder of `(Q mod t)·m` by `t`.
+Correct the existing Barrett estimate once and retain both outputs. To lift
+each exact product from two primes, use the smaller prime's residue first:
+it already fits the larger one. Only the two borrowed views change order.
+The [paired dealer runs](https://github.com/theinterfold/plico/issues/25)
+measure each change separately, including sampling and witness delivery.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

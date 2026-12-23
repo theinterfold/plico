@@ -184,26 +184,30 @@ fn last_pair_of_distinguishable_signed_products() {
     // 17·97 = 2·8·103 + 1. The two constant arrays reach ±824 at X⁷,
     // adjacent residues in the auxiliary basis. A strict check against
     // floor(P/2) would reject both. Raising either bound loses uniqueness.
-    let aux = [m(97), m(17)];
     let ct = [m(113)];
     let ring = Ring::new(8, &ct).unwrap();
     let mut table = [0; 16];
-    let ntt = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &[8, 3], &mut table).unwrap();
-    assert!(BoundedProduct::new(ring, &ntt, 1, 104).is_err());
-    let product = BoundedProduct::new(ring, &ntt, 1, 103).unwrap();
-    product
-        .with_factor(&[103; 8], &mut [0; 16], |factor| {
-            for sign in [-1, 1] {
-                let mut last = 0;
-                factor.multiply(&[sign; 8], &mut [0; 16], |x| {
-                    last = x;
-                    Ok(())
-                })?;
-                assert_eq!(last, 824 * i128::from(sign));
-            }
-            Ok(())
-        })
-        .unwrap();
+    // At +824 the residues are (48,8) in basis (97,17). Using the first
+    // word as a digit modulo 17 without reduction underflows 8+17−48.
+    for (primes, roots) in [([97, 17], [8, 3]), ([17, 97], [3, 8])] {
+        let aux = primes.map(m);
+        let ntt = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &roots, &mut table).unwrap();
+        assert!(BoundedProduct::new(ring, &ntt, 1, 104).is_err());
+        let product = BoundedProduct::new(ring, &ntt, 1, 103).unwrap();
+        product
+            .with_factor(&[103; 8], &mut [0; 16], |factor| {
+                for sign in [-1, 1] {
+                    let mut last = 0;
+                    factor.multiply(&[sign; 8], &mut [0; 16], |x| {
+                        last = x;
+                        Ok(())
+                    })?;
+                    assert_eq!(last, 824 * i128::from(sign));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
 }
 
 #[test]

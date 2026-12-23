@@ -49,6 +49,8 @@ impl<'r> BoundedProduct<'r> {
         if bound > (product / 2) / (aux.degree() as u128) {
             return Err(PolyError::InsufficientWindow);
         }
+        // Start the lift with the smaller prime, regardless of transform order.
+        let (p, q) = if p.q < q.q { (p, q) } else { (q, p) };
         let inverse = q.invert_public(p.q).ok_or(PolyError::InvalidBasis)?;
         Ok(Self {
             ciphertext,
@@ -229,10 +231,15 @@ impl PreparedFactor<'_> {
         let a = a.into_coeffs();
         let (lo, hi) = a.residues().split_at(ring.degree());
         let (p, q) = (&ring.moduli()[0], &ring.moduli()[1]);
+        let (p, q, lo, hi) = if p.q < q.q {
+            (p, q, lo, hi)
+        } else {
+            (q, p, hi, lo)
+        };
         for (&x, &y) in lo.iter().zip(hi) {
-            // x may exceed q. The digit is (y−x)/p mod q. The lift
-            // x+p·digit is below pq < 2^124 before the signed correction.
-            let diff = y + q.q - q.reduce(u128::from(x)).value;
+            // x < p < q, so y+q−x is in [0,2q). The digit is (y−x)/p
+            // mod q. The lift x+p·digit is below pq < 2^124.
+            let diff = y + q.q - x;
             let digit = q.mul_reduced(diff, ctx.inverse);
             let z = i128::from(x) + i128::from(p.q) * i128::from(digit);
             emit(z - ctx.product * i128::from(z > ctx.product / 2))?;
