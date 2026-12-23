@@ -2,6 +2,23 @@
 
 use crate::rns::{ModularError::*, Modulus};
 
+#[test]
+fn prime_fields_include_small_primes_and_exclude_pseudoprimes() {
+    // The transform used to establish q≥17 and odd before this check. Sharing
+    // also needs a field when no transform is present.
+    for q in 2..512 {
+        assert_eq!(
+            Modulus::new(q).unwrap().is_prime(),
+            (2..q).all(|d| q % d != 0)
+        );
+    }
+    assert!(!Modulus::new(341550071728321).unwrap().is_prime());
+}
+
+pub(super) fn modulus(q: u64) -> Modulus {
+    Modulus::new(q).unwrap()
+}
+
 fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
     let modulus = Modulus::new(q).unwrap();
     let q = i128::from(q);
@@ -17,7 +34,9 @@ fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
             assert_eq!(x.try_sub(&y).unwrap().into_u64(), remainder(a - b));
             let k = i128::from(modulus.estimate_product_quotient(x.value, y.value));
             assert!((0..2 * q).contains(&(a * b - k * q)), "a={a}, b={b}, q={q}");
-            assert_eq!(x.try_mul(&y).unwrap().into_u64(), remainder(a * b));
+            let expected = remainder(a * b);
+            assert_eq!(x.try_mul(&y).unwrap().into_u64(), expected);
+            assert_eq!(modulus.reduce((a * b) as u128).into_u64(), expected);
         }
     }
 }
@@ -121,30 +140,6 @@ fn generalized_shoup_can_underestimate_the_quotient_by_one() {
 }
 
 #[test]
-fn squaring_minus_one_gives_one_even_for_wide_products() {
-    for q in [17, 4_503_599_637_200_897, (1 << 62) - 1] {
-        let modulus = Modulus::new(q).unwrap();
-        let x = modulus.import(q - 1).unwrap();
-        let square = u128::from(q - 1) * u128::from(q - 1);
-        assert_eq!(modulus.reduce(square).into_u64(), 1);
-        assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
-    }
-}
-
-#[test]
-fn reduction_of_word_products_matches_integer_arithmetic() {
-    for q in 2..=64 {
-        let modulus = Modulus::new(q).unwrap();
-        for a in 0..q {
-            for b in 0..q {
-                let product = a * b;
-                assert_eq!(modulus.reduce(u128::from(product)).into_u64(), product % q);
-            }
-        }
-    }
-}
-
-#[test]
 fn every_pair_of_small_residues_matches_integer_arithmetic() {
     for q in 2..=64 {
         check_arithmetic(q, 0..q);
@@ -153,21 +148,13 @@ fn every_pair_of_small_residues_matches_integer_arithmetic() {
 }
 
 #[test]
-fn profile_and_near_limit_moduli_match_integer_arithmetic() {
-    for q in [
-        65_537,
-        0x0010_0000_0096_0001,
-        0x0010_0000_007e_0001,
-        0x0010_0000_006f_0001,
-        0x0010_0000_006e_0001,
-        0x0010_0000_0065_0001,
-        0x0010_0000_0050_0001,
-        0x0040_0000_0012_0001,
-        0x0040_0000_001d_0001,
-        1 << 61,
-        (1 << 62) - 2,
-        (1 << 62) - 1,
-    ] {
+fn word_boundaries_match_integer_arithmetic() {
+    // Include (q−1)² at every width: for q>2³² keeping only the low word
+    // before reduction can change the expected remainder of one.
+    for q in (7..62)
+        .flat_map(|b| [(1 << b) - 1, 1 << b, (1 << b) + 1])
+        .chain([(1 << 62) - 2, (1 << 62) - 1])
+    {
         check_arithmetic(q, [0, 1, 2, q / 2, q / 2 + 1, q - 2, q - 1]);
         check_reduction(q);
     }
@@ -175,7 +162,7 @@ fn profile_and_near_limit_moduli_match_integer_arithmetic() {
 
 #[test]
 fn lazy_products_allow_one_unreduced_operand() {
-    for q in (2..=64).chain([4_503_599_637_200_897, (1 << 62) - 1]) {
+    for q in (2..=64).chain([1 << 53, (1 << 62) - 1]) {
         let modulus = Modulus::new(q).unwrap();
         for a in [q, q + 1, q + q / 2, 2 * q - 2, 2 * q - 1] {
             for b in [0, 1, q / 2, q - 2, q - 1] {
@@ -207,4 +194,33 @@ fn dropping_a_scalar_requires_cleanup_even_after_import() {
     let modulus = Modulus::new(17).unwrap();
     let x = modulus.import(16).unwrap();
     assert_eq!(x.into_u64(), 16);
+}
+
+#[test]
+fn barrett_reduces_products_of_full_words() {
+    let q = (1_u64 << 62) - 1;
+    let modulus = Modulus::new(q).unwrap();
+    let word = u128::from(u64::MAX);
+    // 2⁶⁴ − 1 = 4q + 3. Keeping only the low word of the square gives 1.
+    assert_eq!(modulus.reduce(word * word).into_u64(), 9);
+    assert_eq!(modulus.reduce(word * u128::from(q - 1)).into_u64(), q - 3);
+}
+
+#[test]
+fn public_inverses_exist_exactly_for_units() {
+    // Enumerate possible inverses, including even and composite moduli.
+    // Nonzero is insufficient: e.g. 3 has no inverse modulo 15.
+    for q in 2..80 {
+        let m = Modulus::new(q).unwrap();
+        for x in 0..2 * q {
+            assert_eq!(m.invert_public(x), (1..q).find(|y| x * y % q == 1));
+        }
+    }
+    // The unreduced input 4q+3 exceeds the signed word range. Since
+    // q ≡ 2 mod 3, (q+1)/3 is an integer and inverts 3 modulo q.
+    let q = (1_u64 << 62) - 2;
+    assert_eq!(
+        Modulus::new(q).unwrap().invert_public(4 * q + 3),
+        Some((q + 1) / 3)
+    );
 }

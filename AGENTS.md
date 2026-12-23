@@ -11,6 +11,8 @@ supply. Keep details about specific consumers with the relevant integration or t
 
 - For new behavior, start with a failing test at the owner's boundary. Check arithmetic
   independently and include a rejection case for each binding.
+- For each arithmetic issue, review upstream tests and fixes.
+  Explain the arithmetic and the mistake each test catches in its comments.
 - Keep each operation, its mathematical statement, witness and tests together. Implement each
   binding once.
 - Pass context and randomness explicitly. No ambient entropy, clocks, environment reads or
@@ -24,11 +26,10 @@ supply. Keep details about specific consumers with the relevant integration or t
   before use. Include transitive and optional dependencies, copies and ports. The same rules
   apply to tests, benchmarks and experiments.
 
-Write the book alongside the implementation. Add or update the relevant section in the same
-change as the code it explains. Keep proposals in issues. Update an
+Keep public contracts next to the code and proposals in issues. Update an
 [invariant](docs/architecture/invariants.md) and its check together.
 Record non-obvious tradeoffs and justified exceptions in the
 [decision log](docs/architecture/decisions.md).
 
-Run `cargo check --workspace --locked`. For book changes, run `mdbook build docs/book` and
-`mdbook test docs/book`.
+Run `bash testing/test.sh` for fast checks, including `cargo check --workspace --locked`.
+Run `bash testing/test.sh full` before pushing.

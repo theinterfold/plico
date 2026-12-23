@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 mod poly;
+mod product;
+mod projection;
 
 use cmov::Cmov;
 pub use poly::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
+pub use product::{BoundedProduct, PreparedFactor};
+pub use projection::Projection;
 use zeroize::Zeroize;
 
 /// A public input failed a range or compatibility check.
@@ -89,6 +93,25 @@ fn subtract_once(value: u64, bound: u64) -> u64 {
 }
 
 impl Modulus {
+    /// The public integer defining this limb.
+    pub fn value(&self) -> u64 {
+        self.q
+    }
+
+    /// Variable-time extended Euclid for public setup. Returns `None` for nonunits.
+    pub fn invert_public(&self, x: u64) -> Option<u64> {
+        let (mut a, mut b) = (self.q, x % self.q);
+        let (mut u, mut v) = (0_i128, 1_i128);
+        // The absolute Bezout coefficients grow to q/gcd(q,x) at most.
+        // Even the separate quotient times coefficient is below 2^124.
+        while b != 0 {
+            let k = a / b;
+            (a, b) = (b, a % b);
+            (u, v) = (v, u - i128::from(k) * v);
+        }
+        (a == 1).then(|| u.rem_euclid(i128::from(self.q)) as u64)
+    }
+
     /// Prepares a shared reciprocal for reduction and multiplication.
     /// Accepts `2 ≤ q < 2⁶²`, including composite moduli.
     /// Returns [`ModularError::InvalidModulus`] outside this interval.

@@ -1,7 +1,6 @@
 # Build and test output
 target/
 /debug/
-/docs/book/book/
 mutants.out*/
 *.rs.bk
 *.pdb

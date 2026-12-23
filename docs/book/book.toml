@@ -1,8 +1,0 @@
-[book]
-title = "The Plico Book"
-
-[build]
-create-missing = false
-
-[output.html]
-site-url = "/plico/"

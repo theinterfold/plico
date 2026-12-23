@@ -1,47 +1,43 @@
 # Plico
 
-Plico is a Rust workspace for verifiable threshold ℓ-BFV.
+Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
+**[Use public inputs only.](SECURITY.md)**
 
-Plico should be small enough to understand, structured enough to audit, and explicit enough that
-using it incorrectly is difficult.
+- [`plico-math`](crates/math/src/rns) checks residues and polynomial rings. It
+  provides negacyclic transforms, exact changes of residue basis and bounded
+  signed products.
+- [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
+  signed values, deals shares, encrypts and decrypts individual shares, and
+  interpolates a selected quorum.
 
-## Workspace
+Callers supply the ordered moduli and roots, storage, sampling bounds, random
+words and committee rules. A polynomial stores one contiguous block of
+coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)
+shows how to recover from the shares each recipient decrypted.
 
-- [`plico-math`](crates/math) supports checked modular arithmetic, polynomial addition
-  and negacyclic multiplication on borrowed slices for [public inputs only](SECURITY.md).
-- [`plico-bfv`](crates/bfv) is a scaffold for BFV operations, their witnesses and commitments.
+Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms
+require degree `n ≥ 8` and primes congruent to `1` modulo `2n`. The
+[sharing API](crates/bfv/src/sharing.rs) supports up to 255 members and
+256 prime limbs. Each prime must exceed the committee size.
 
-See the [design decisions](docs/architecture/decisions.md) for how the crates fit together.
+Applications own parameter selection, authentication, proofs, persistent
+state and wire formats. Keep their interoperability tests with the integration.
+See the [decisions](docs/architecture/decisions.md) and
+[invariants](docs/architecture/invariants.md).
 
-## Checking a change
+## Checks
 
-Development and CI use [Rust 1.95.0](rust-toolchain.toml). From the workspace root, run:
-
-```sh
-cargo clippy --workspace --locked --all-targets -- -D warnings
-cargo test --workspace --locked
-cargo test --workspace --locked --release
-```
-
-Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
-before fetching or using them.
-
-## The Plico Book
-
-CI publishes [The Plico Book](https://theinterfold.github.io/plico/) to GitHub Pages after
-checks pass on `main`. To preview the [book source](docs/book/src/SUMMARY.md) locally:
+Use the [pinned Rust toolchain](rust-toolchain.toml) from the workspace root:
 
 ```sh
-cargo install mdbook --version 0.5.4 --locked
-mdbook serve docs/book
+bash testing/test.sh       # formatting, check, Clippy, debug and release tests, WASM build
+bash testing/test.sh full  # also run the large cases in release mode
 ```
 
-Open <http://localhost:3000>. To build the book and check its Rust examples as CI does:
-
-```sh
-mdbook build docs/book
-mdbook test docs/book
-```
+Run `full` before pushing. Pull requests use the fast checks. Pushes to `main`
+or a `v*` tag, published releases and manual runs include the full suite.
+Review the [origin of dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
+before use.
 
 ## License
 

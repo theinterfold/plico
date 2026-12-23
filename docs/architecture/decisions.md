@@ -1,104 +1,63 @@
 # Plico: decision log
 
-## Rules for Plico code
+`plico-math` checks arithmetic and storage. `plico-bfv` chooses the lift,
+rounding and witness for each operation. Applications supply policy, entropy,
+authenticated records, proof adapters and persistence.
 
-- **`plico-math`:** Check ring arithmetic and intermediate bounds.
-- **`plico-bfv`:** Choose the ring, lift and rounding rule. Produce each result with
-  any required witness.
-- **Application:** Authorize inputs, supply randomness, persist state, generate and
-  verify proofs. Adapters only encode witnesses.
-
-Reuse a checked commitment only with the immutable value it binds.
-Extract a crate only for isolation or a second consumer.
-
-## Decisions
-
-| ID | Topic | Decision |
+| ID | Decision | Reason |
 |---|---|---|
-| D1 | Test vectors | Derive expected results from the integer equation before coding. |
-| D2 | Quotients | Retain signed reduction quotients only for witnesses that need them. |
-| D3 | Planning | Select algorithms and workspace sizes from public bounds before reading secrets. |
-| D4 | Versioning | Change the protocol version if a new layout changes canonical bytes or how public seeds map to polynomials. |
-| D5 | Dealer memory | Size batches and workers to fit queued rows, scratch and witnesses in one budget. |
-| D6 | Transcripts | One implementation per commitment transcript. All targets must match the same byte vectors. |
-| D7 | Decryption | Require explicit authorization. A digest identifies bytes; a commitment binds a value. |
-| D8 | Toolchain | Support Rust 1.95.0 in both crates. `carrying_mul` exposes the [high half of a product][probe]. |
-| [D9](#d9-one-reciprocal-per-modulus) | Arithmetic | [Barrett][barrett] for any `u128`; generalized Shoup for canonical residue products. |
-| D10 | [Storage][ring] | Borrow the ordered basis and residues. Callers bound the basis length because allocation-free duplicate checks take quadratic time. |
-| D11 | [Coprimality][addition] | Check it where reconstruction requires it. Addition works over `[9, 15]`, which cannot distinguish `0` from `45`. |
-| [D12](#d12-one-table-for-both-directions) | Negacyclic NTT | Borrow a caller-supplied root per prime and one reusable table. Bind each evaluation to its transform. |
-| [D13](#d13-corrections-and-cleanup) | Residue handling | Use conditional moves for corrections. Clear owned scalar words on drop and borrowed temporary slices at the caller’s scope boundary. |
+| D1 | Derive expected values from the integer equation. | A round trip can hide two matching errors. |
+| D2 | Retain signed quotients only where a witness needs them. | A residue loses the multiple of the modulus. |
+| D3 | Size workspaces and select algorithms from public bounds. | Callers can budget memory before supplying operands. |
+| D4 | Version changes to canonical bytes or the mapping from seeds to polynomials. | Either can change a commitment. |
+| D5 | Budget queued rows, worker scratch and witnesses together. | Limiting one buffer leaves total memory unbounded. |
+| D6 | Implement each commitment transcript once. | Reuse a commitment only with the immutable value it binds. |
+| D7 | Require explicit authorization to decrypt. | A digest identifies bytes; a commitment binds a value. Neither establishes authority. |
+| D8 | Pin [Rust 1.95.0](../../rust-toolchain.toml). | `carrying_mul` exposes the [high product word](https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328). |
+| D9 | Share [one reciprocal](#d9-one-reciprocal-per-modulus) per modulus. | Avoid a table of per-factor quotients. |
+| D10 | Borrow the ordered basis and modulus-major residues. | Callers control allocation and bound the quadratic duplicate check. |
+| D11 | Require coprimality at reconstruction. | Addition works over `[9, 15]` even though `0` and `45` have identical residues. |
+| D12 | Bind evaluations to the [original transform](../../crates/math/src/rns/poly/ntt.rs). | A different primitive root can permute slots. Mirrored powers let both directions share one table. |
+| D13 | Use conditional moves for corrections and scoped cleanup for temporary storage. | Clearing a borrowed polynomial on drop would erase retained results. |
+| D14 | Project exact mixed-radix digits with an explicit lift. | This also handles even or shared target moduli. |
+| D15 | Check [separate product bounds](#d15-two-different-product-bounds). | A witness needs the signed product; ciphertext multiplication only needs its rounded scale. |
+| D16 | Accept parameters, draws and reservation callbacks from the caller. | Only the application can authenticate a restored share and prevent reuse across restarts. |
+| D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
+| D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 
 ### D9: one reciprocal per modulus
 
-[`Modulus::reduce`][reduce] and [`Residue::try_mul`][mul] share `μ = ⌊2¹²⁸/q⌋`
-for `2 ≤ q < 2⁶²`. Local code avoids the [sampling and dispatch dependencies][deps]
-of [fhe.rs v0.8.0][reference].
-
-For `b < q`, `b·μ` fits in 128 bits. Computing the Shoup estimate `s = ⌊b·μ/2⁶⁴⌋`
-on demand avoids a factor table and the high half of a 128-by-128-bit product.
-
-**Source:** Mazonka, Thari Moopan and Maniatakos,
-[Exploring Generalization of Shoup Modular Multiplier][shoup] (GLSVLSI 2024),
-Eq. (2). Plico sets both shifts to 64 bits.
-
-### D12: one table for both directions
-
-[`NegacyclicNtt`][transform] requires power-of-two `n ≥ 8`, prime `q ≡ 1 mod 2n`
-and `ψⁿ ≡ −1`. Slot `j` evaluates at `ψ^(2·rev(j)+1)` with `log₂(n)` reversed bits.
-This incorporates the negacyclic twist. For compatibility, supply the root from
-slot zero of the [reference transform][fork] of `X`. A different root can permute
-seeded evaluations. Check the [ordered points, inverse and products][vectors] on upgrades.
-
-The table stores `n⁻¹` and `n−1` powers of `ψ`. Mirrored powers in each stage
-multiply to `−1`, so reversing that stage and negating the difference supplies
-the inverse factors. [Generalized Shoup][lazy] allows the first operand below `2q` and the
-second below `q`. Each butterfly folds its sum and biased difference from
-`[0, 4q)` into `[0, 2q)`. Both directions return canonical residues.
-
-The [fork package][deps] brings sampling and dispatch into the graph. Its isolated
-scalar butterflies need four tables and separate setup. [Target checks][checks]
-favored a local kernel for table size, setup and browser time. The extraction
-was faster for repeated native transforms and used fewer guest instructions per pair.
+For `2 ≤ q < 2⁶²`, [Barrett reduction](https://doi.org/10.1007/3-540-47721-7_24)
+uses `μ = ⌊2¹²⁸/q⌋`. For `b < q`, `bμ` fits in 128 bits. The high word gives
+the [generalized Shoup](https://doi.org/10.1145/3649476.3660374) estimate
+for multiplying by `b`. [The implementation](../../crates/math/src/rns/mod.rs)
+bounds the error for a first operand below `2q`.
 
 ### D13: corrections and cleanup
 
-[RustCrypto `cmov` 0.5.4][cmov] supplies one selection per correction, including
-the `2q` butterfly fold. [RustCrypto `zeroize` 1.9.2][zeroize] preserves
-clearing writes. These narrow dependencies keep assembly and volatile writes
-outside Plico. Both are MIT OR Apache-2.0, pinned with features off, with no
-active transitive dependencies or build scripts. Keep their license notices
-when distributing them.
+[cmov](https://github.com/RustCrypto/utils/tree/5c7e4f9bb31af81bf766360e836b6d633b84dbff/cmov)
+supplies conditional selection and
+[zeroize](https://github.com/RustCrypto/utils/tree/c66481d9952cb8f363e7140c7122e3d238581ca6/zeroize)
+preserves clearing writes. These keep assembly and volatile writes outside
+Plico. Both pins disable default features and add no active transitive crates.
+Retain their MIT or Apache-2.0 notices. Review optional dependencies and target
+backends on upgrades under [#4](https://github.com/theinterfold/plico/issues/4).
 
-The arithmetic maintainer reviews both pins on upgrade under [#4][origin],
-including optional dependencies and target backends. WASM and RV32 use a
-best-effort mask fallback. Repeat the [code generation checks][cleanup].
+### D14: exact lifts and rounding
 
-Polynomial import scans every word after checking length. Dropping a scalar
-clears one word. A `Poly` borrows storage: clearing it on drop would also erase
-retained results. Instead, [temporary products][temporary] check both capacities
-before borrowing the buffers for cleanup. Zeroing both active prefixes costs
-two extra writes per coefficient per limb and lets callers fill sparse inputs.
-The guards stay outside the callbacks and clear the full slices, including tails.
+For `k` odd coprime source limbs and `d` targets, [projection](../../crates/math/src/rns/projection.rs)
+uses `(k+1)(k+2d)/2` table words and `k` temporary digits. Adding `(Q−1)/2`
+before reconstruction and subtracting it afterwards gives the centered lift.
+[Decoding](../../crates/bfv/src/decode.rs) uses `r = center_Q(tu)`. Since
+`|r| < Q/2`, `(tu−r)/Q` is the nearest integer to `tu/Q`. It equals
+`−r·Q⁻¹` modulo `t` when `Q` is invertible there.
+
+### D15: two different product bounds
+
+For degree `n` and coefficient bounds `A,B`, two auxiliary primes with product
+`P > 2nAB` distinguish every signed coefficient. For a ciphertext product `X`,
+compute `r = center_Q(tX)` and reconstruct `(tX−r)/Q` modulo `P`. The middle
+component contains two cross terms. `P > tnQ` covers both after rounding.
+Caller-sized tables and five scratch polynomials avoid storing wide numerators.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
-
-[barrett]: https://doi.org/10.1007/3-540-47721-7_24
-[shoup]: https://doi.org/10.1145/3649476.3660374
-[reference]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/zq/mod.rs#L719-L754
-[deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
-[probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328
-[reduce]: ../../crates/math/src/rns/mod.rs#L118-L133
-[mul]: ../../crates/math/src/rns/mod.rs#L196-L204
-[ring]: ../../crates/math/src/rns/poly.rs
-[addition]: ../../crates/math/src/rns/tests/poly.rs#L194-L203
-[transform]: ../../crates/math/src/rns/poly/ntt.rs
-[temporary]: ../../crates/math/src/rns/poly/ntt.rs#L57-L92
-[fork]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/ntt/native.rs#L60-L157
-[vectors]: ../../crates/math/src/rns/tests/poly.rs#L391-L629
-[lazy]: ../../crates/math/src/rns/mod.rs#L135-L152
-[checks]: ../qualification/ntt.md
-[cleanup]: ../qualification/ntt.md#corrections-and-cleanup
-[cmov]: https://github.com/RustCrypto/utils/tree/5c7e4f9bb31af81bf766360e836b6d633b84dbff/cmov
-[zeroize]: https://github.com/RustCrypto/utils/tree/c66481d9952cb8f363e7140c7122e3d238581ca6/zeroize
-[origin]: https://github.com/theinterfold/plico/issues/4

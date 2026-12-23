@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+
+use super::{Modulus, Ntt, Poly, PolyError, Ring, with_temporary_residues};
+
+/// Signed integer convolution in a public two-prime window.
+pub struct BoundedProduct<'r> {
+    transform: Ntt<'r>,
+    bounds: [u64; 2],
+    inverse: u64,
+    product: i128,
+}
+
+/// One transformed right operand, borrowed only inside [`BoundedProduct::with_factor`].
+pub struct PreparedFactor<'a> {
+    context: &'a BoundedProduct<'a>,
+    right: Poly<'a, Ntt<'a>, &'a mut [u64]>,
+}
+
+impl<'r> BoundedProduct<'r> {
+    /// Require two auxiliary primes coprime to every ciphertext limb, at the
+    /// same degree `n`. Their product must exceed `2n·left_bound·right_bound`.
+    pub fn new(
+        ciphertext: Ring<'_>,
+        transform: Ntt<'r>,
+        left_bound: u64,
+        right_bound: u64,
+    ) -> Result<Self, PolyError> {
+        let aux = transform.ring();
+        let [p, q] = aux.moduli() else {
+            return Err(PolyError::InvalidBasis);
+        };
+        if aux.degree() != ciphertext.degree()
+            || ciphertext
+                .moduli()
+                .iter()
+                .any(|m| m.q.is_multiple_of(p.q) || m.q.is_multiple_of(q.q))
+        {
+            return Err(PolyError::RingMismatch);
+        }
+        let product = u128::from(p.q) * u128::from(q.q);
+        let bound = u128::from(left_bound) * u128::from(right_bound);
+        if bound > (product / 2) / (aux.degree() as u128) {
+            return Err(PolyError::InsufficientWindow);
+        }
+        let inverse = q.invert_public(p.q).ok_or(PolyError::InvalidBasis)?;
+        Ok(Self {
+            transform,
+            bounds: [left_bound, right_bound],
+            inverse,
+            product: product as i128,
+        })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        input: &[i64],
+        bound: u64,
+        scratch: &'a mut [u64],
+    ) -> Result<Poly<'a, Ntt<'a>, &'a mut [u64]>, PolyError> {
+        let ring = self.transform.ring();
+        let mut invalid = false;
+        for &x in input {
+            invalid |= x.unsigned_abs() > bound;
+        }
+        if invalid {
+            return Err(PolyError::BoundExceeded);
+        }
+        let words = &mut scratch[..ring.residue_count()];
+        for (limb, m) in words.chunks_exact_mut(ring.degree()).zip(ring.moduli()) {
+            for (dst, &x) in limb.iter_mut().zip(input) {
+                let r = m.reduce(u128::from(x.unsigned_abs())).value;
+                let mut value = r;
+                cmov::Cmov::cmovnz(&mut value, &m.reduce_once(m.q - r), u8::from(x < 0));
+                *dst = value;
+            }
+        }
+        ring.import_coeffs_mut(words)?.into_ntt(self.transform)
+    }
+
+    /// Supply `n` signed coefficients and at least `2n` scratch words.
+    /// After length checks the full scratch slice is cleared on exit.
+    pub fn with_factor<T>(
+        &self,
+        right: &[i64],
+        scratch: &mut [u64],
+        use_factor: impl FnOnce(&PreparedFactor<'_>) -> Result<T, PolyError>,
+    ) -> Result<T, PolyError> {
+        let ring = self.transform.ring();
+        if right.len() != ring.degree() || scratch.len() < ring.residue_count() {
+            return Err(PolyError::WrongLength);
+        }
+        with_temporary_residues(scratch, |scratch| {
+            let right = self.prepare(right, self.bounds[1], scratch)?;
+            use_factor(&PreparedFactor {
+                context: self,
+                right,
+            })
+        })
+    }
+}
+
+impl PreparedFactor<'_> {
+    /// Emit exactly `n` coefficients in ascending order on success. A consumer
+    /// error stops delivery. Callers own any retained prefix and both inputs.
+    /// Supply another `2n` words; after length checks the full slice is cleared.
+    pub fn multiply(
+        &self,
+        left: &[i64],
+        scratch: &mut [u64],
+        mut emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        let ctx = self.context;
+        let ring = ctx.transform.ring();
+        if left.len() != ring.degree() || scratch.len() < ring.residue_count() {
+            return Err(PolyError::WrongLength);
+        }
+        with_temporary_residues(scratch, |scratch| {
+            let mut a = ctx.prepare(left, ctx.bounds[0], scratch)?;
+            a.try_mul_assign(&self.right)?;
+            let a = a.into_coeffs();
+            let (lo, hi) = a.residues().split_at(ring.degree());
+            let (p, q) = (&ring.moduli()[0], &ring.moduli()[1]);
+            for (&x, &y) in lo.iter().zip(hi) {
+                // x may exceed q. The digit is (y−x)/p mod q. The lift
+                // x+p·digit is below pq < 2^124 before the signed correction.
+                let diff = y + q.q - q.reduce(u128::from(x)).value;
+                let digit = q.mul_reduced(diff, ctx.inverse);
+                let z = i128::from(x) + i128::from(p.q) * i128::from(digit);
+                emit(z - ctx.product * i128::from(z > ctx.product / 2))?;
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Modulus {
+    /// For odd q return `(d,r)` with `d=x+q·r` and `|d|≤q/2`. The signed
+    /// quotient may exceed a machine word. The caller owns both results.
+    pub fn centered_quotient(&self, x: i128) -> Result<(i64, i128), PolyError> {
+        if self.q.is_multiple_of(2) {
+            return Err(PolyError::InvalidBasis);
+        }
+        // For R=2^128 and μ=floor(R/q), even i128::MIN gives a=|x|≤R/2.
+        // Thus 0≤a/q−aμ/R<1/2. Flooring aμ/R leaves 0≤r<3q/2<2^63,
+        // so one subtraction centers r. Since q≥3 the quotient fits i128.
+        let a = x.unsigned_abs();
+        let (_, k) = a.carrying_mul(self.barrett_reciprocal, 0);
+        let r = (a - k * u128::from(self.q)) as u64;
+        let adjust = u64::from(r > self.q / 2);
+        let d = r as i64 - (adjust * self.q) as i64;
+        let sign = 1 - 2 * i64::from(x < 0);
+        Ok((
+            d * sign,
+            -i128::from(sign) * (k as i128 + i128::from(adjust)),
+        ))
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/product.rs"]
+mod tests;

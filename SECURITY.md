@@ -1,21 +1,41 @@
 # Security
 
-**Use Plico only with public inputs.** Fixed arithmetic schedules and the
-[native and WASM checks](docs/qualification/ntt.md#corrections-and-cleanup)
-give no constant-time guarantee. Validation exposes success or failure.
+**Use Plico only with public inputs.** Validation reveals success or failure.
+Sampling retries, division and generated machine code have no constant-time
+guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
 
-`Residue` clears its stored word on drop. `rns::with_temporary_residues` and
-`rns::with_temporary_bytes` clear the full supplied slice on return, error or
-Rust unwinding. `NegacyclicNtt::with_temporary_product` checks both capacities
-first. A short buffer leaves both untouched. Fill operands inside the callback
-so cleanup covers both buffers, including unused tails.
+## Application responsibilities
 
-Callers must clear ordinary polynomial storage, retained outputs, copies made
-by callbacks, unguarded conversions and spare capacity outside supplied slices.
-Returning an error cannot undo writes to caller-owned outputs.
+- Authenticate parameters, ordered membership, keys, messages and proofs.
+  Check resource limits and the noise budget for the intended computation.
+- Bind each draw job to its context and operation. Supply independent uniform
+  words per draw ID and fresh `u`, `e0` and `e1` for every encrypted row.
+- Bind a row's dealer, recipient, limb, role and noise slot to the exact key
+  and share. Authenticate the ciphertext and recipient key before decryption.
+  Verify the recovered share against the original deal. Select eligible
+  responders late and verify each share against its selected record.
+- Reload and authenticate the exact noise share for a slot. A cleared buffer
+  can encode a legitimate zero. Before accepting a reservation, durably pair
+  slot and authorized target one-to-one per key and member. Reject reuse in
+  either direction across workers, failures and restarts. Persist publications
+  before sending and replay their exact bytes. Stop on ambiguous history.
 
-Drop cannot cover an abort, WASM trap, forced termination or a skipped
-destructor. Registers, compiler spills and prior locations of moved values
-may retain data.
+## Cleanup
+
+`Residue`, `Lift` and `Split` clear the stored scalar, sampled offset, split
+parts and carry on drop. Dealing clears its polynomial coefficients.
+After a successful reservation, `Opening` clears the borrowed noise on drop,
+including on validation or worker failure. The caller clears refused inputs.
+
+Temporary scopes clear admitted scratch, including unused tails, on return,
+error or Rust unwinding. This includes conversion bytes, products, projection,
+decoding and transport evidence. Fill temporary operands inside their scope.
+If a capacity check fails, the caller still owns both buffers.
+
+Callers clear input storage, sampler state, partial and retained outputs,
+quotients, callback and worker copies, unguarded conversions and spare
+capacity outside supplied slices. An error cannot undo earlier output writes.
+Cleanup cannot cover aborts, traps, forced termination, skipped destructors,
+registers, compiler spills or prior locations of moved values.
 
 Report security concerns privately to a Plico maintainer. Never include secret material.
