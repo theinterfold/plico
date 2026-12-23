@@ -9,7 +9,9 @@ case "$fixture" in
     *) usage >&2; exit 2;;
 esac
 pin=$(git -C "$ref" rev-parse HEAD)
-if test "$pin" != 08b4dab28fce641dfdf7fe140f335a13436f7c47 || test -n "$(git -C "$ref" status --porcelain)"; then
+if test "$pin" != 08b4dab28fce641dfdf7fe140f335a13436f7c47 ||
+    ! changes=$(git -C "$ref" status --porcelain) ||
+    test -n "$changes"; then
     echo "Expected a clean checkout at the reviewed V1 revision" >&2
     exit 1
 fi

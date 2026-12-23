@@ -285,6 +285,8 @@ to their pair. The replay runs no proof.
 `bash qualify exact rows` checks the stored digests and commitments against
 independent anchors. To replay all twelve [public rows][rows] against a
 [pinned checkout][qualification], run `bash qualify diff "$V1" rows`.
+The replay requires `git status --porcelain` to succeed and report no changes.
+
 For CRS row zero, start ChaCha8 with the CRS seed. Hash its first 32
 output bytes with SHA-256 and use that digest to seed the row’s ChaCha8
 stream. Fill the evaluation slots in limb order.

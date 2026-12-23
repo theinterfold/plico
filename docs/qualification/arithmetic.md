@@ -321,6 +321,11 @@ and exact answer. Only the [native comparison][recovery] also checks the fork’
 distinct result. `exact rows` checks stored anchors; `diff "$V1" rows` also
 reconstructs every row and compares the circuit constants.
 
+In a disposable V1 clone, `diff`, `bench` and `alloc` rejected both a dirty
+tree and a one-byte Git index before recording the pin. With the damaged index,
+`rev-parse HEAD` still succeeded but `status --porcelain` exited 128 with
+empty stdout.
+
 Run `LC_ALL=C sort inputs | shasum -a 256` in the results directory.
 Sorting the Git SHA-256 object IDs and paths removes staging order.
 
@@ -334,6 +339,8 @@ Sorting the Git SHA-256 object IDs and paths removes staging order.
   `caa1504452347cc1542fc751c073316371e3597f0dc580864951a7abd469d424`.
 - Final Rust and mutation runs, adding only split-carry tests and faults (51 files):
   `17e4651bbceba485af737a2173cdf14a07fe36356376156a191a494b306bd542`.
+- V1 checkout checks and twelve-row replay (51 files):
+  `5ffa92664f3c6b7cb281fa219553d34b8f388c2890e68cf99d36f12a695df8c7`.
 
 | Input | Pin and scope |
 |---|---|
@@ -554,11 +561,11 @@ and blank lines. Function lengths are Rust source lines, including signatures.
 |---|---:|---:|---:|
 | Libraries | 666 → 2,122 | 6 / 22 / 32 → 8 / 47 / 66 | 0 → 3 |
 | Tests | 1,142 → 3,525 | 17 / 53 / 97 → 20 / 76 / 100 | 3 → 11 |
-| Harness | 0 → 2,618 | 16 / 64 / 95 | 0 → 7 |
+| Harness | 0 → 2,620 | 16 / 64 / 95 | 0 → 7 |
 
-The harness includes 2,042 Rust lines and 576 other source lines. Public
+The harness includes 2,042 Rust lines and 578 other source lines. Public
 function and type declarations grew from 25 and 9 to 59 and 27. Markdown
-grew from 675 lines (5,132 words) to 1,666 lines (13,375 words); local
+grew from 675 lines (5,132 words) to 1,675 lines (13,436 words); local
 Rust line references fell from 40 to zero. The longest library function
 is `Tensor::multiply`. Maximum block nesting grew from three to five;
 the largest count of control-flow keywords grew from seven to eight. These are
