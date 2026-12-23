@@ -6,6 +6,38 @@ extern crate alloc;
 use alloc::vec;
 
 #[test]
+fn centered_product_uses_each_operands_declared_limb() {
+    let fields = [m(7), m(11)];
+    let ring = Ring::new(8, &fields).unwrap();
+    let aux = [m(17), m(97)];
+    let mut table = [0; 16];
+    let t = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &[3, 8], &mut table).unwrap();
+    let product = BoundedProduct::new(ring, &t, 5, 5).unwrap();
+    // The same word 5 denotes −2 or +5. At index 7 no products wrap.
+    let a = ring.import_coeffs(&[5; 16]).unwrap();
+    let mut work = [77; 33];
+    for (i, last) in [32, 200].into_iter().enumerate() {
+        let mut got = vec![];
+        product
+            .multiply_centered(&a, &a, i, &mut work, |x| {
+                got.push(x);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((got.len(), got[7]), (8, last));
+        assert_eq!(work, [0; 33]);
+    }
+    let other = t.ring().import_coeffs(a.residues()).unwrap();
+    for (b, i, len) in [(&other, 0, 32), (&a, 2, 32), (&a, 1, 31)] {
+        assert!(
+            product
+                .multiply_centered(&a, b, i, &mut work[..len], |_| panic!())
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn exact_products_keep_wrap_sign_and_zero_length_convention() {
     let basis = [m(17), m(97)];
     let mut table = [0; 16];

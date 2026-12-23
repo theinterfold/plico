@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use plico_bfv::sampling::{Purpose::*, sample};
+use plico_bfv::sampling::{Lift, Purpose::*, Split, sample};
 use plico_math::rns::Modulus;
 
 #[test]
 fn split_tracks_the_bound_across_word_boundaries() {
+    // Both owners hold independent copies that require drop glue.
+    assert!(core::mem::needs_drop::<Lift<6>>());
+    assert!(core::mem::needs_drop::<Split<6>>());
     // B=2^b. Choosing offset one makes the low halves carry at the
     // derived cut, even when it falls exactly on a word boundary.
     for b in [
