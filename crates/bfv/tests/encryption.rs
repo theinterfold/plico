@@ -2,7 +2,7 @@
 
 use plico_bfv::{
     Error,
-    encryption::{Evidence, Row, ShareId, Transport},
+    encryption::{Evidence, PreparedKey, Row, ShareId, Transport},
     sharing::{Committee, Sharing},
 };
 use plico_math::rns::{Modulus, NegacyclicNtt, Ring};
@@ -44,6 +44,18 @@ fn with_row(test: impl FnOnce(Transport<'_>, Ring<'_>, Row<'_>)) {
         e1: &[-3; 8],
     };
     let mut work = vec![0; larger.scratch_words()];
+    larger
+        .encrypt(
+            &row,
+            &mut work,
+            |_| true,
+            |w| {
+                // q−1 fits even though the share field ends before t.
+                assert_eq!(w.k1[0] + 19 * w.z[0], (97 * 113 % 19) * 16);
+                Ok(())
+            },
+        )
+        .unwrap();
     let invalid = Row {
         message: &[17; 8],
         ..row
@@ -63,11 +75,11 @@ fn check_equations(row: &Row<'_>, w: &Evidence<'_>) {
         assert_eq!(w.k1[j] + 17 * w.z[j], (97 * 113 % 17) * msg);
         assert!(w.k1[j] < 17);
         for (leg, pk) in row.key.iter().enumerate() {
-            let mut sum = if leg == 0 { 3 } else { -3 };
-            for (i, &v) in pk[..8].iter().enumerate() {
-                sum += v * row.u[(j + 8 - i) % 8] * if i > j { -1 } else { 1 };
-            }
             for (i, q) in [97, 113].into_iter().enumerate() {
+                let mut sum = i64::from([row.e0, row.e1][leg][j]);
+                for (h, &v) in pk[i * 8..][..8].iter().enumerate() {
+                    sum += v * row.u[(j + 8 - h) % 8] * if h > j { -1 } else { 1 };
+                }
                 let at = (leg * 2 + i) * 8 + j;
                 // Ciphertext uses floor(Qm/t), independently of the witness encoding.
                 let want = sum + if leg == 0 { (scaled / 17) as i64 } else { 0 };
@@ -81,6 +93,109 @@ fn check_equations(row: &Row<'_>, w: &Evidence<'_>) {
             }
         }
     }
+}
+
+#[test]
+fn prepared_key_checks_each_row_and_clears_on_failure() {
+    with_row(|tx, _, row| {
+        // Distinct limbs catch swapping components or reusing the first
+        // transformed limb for the second prime, even with the same coins.
+        let mut a = row.key[0].to_vec();
+        a[15] = -56;
+        let row = Row {
+            key: [&a, row.key[1]],
+            ..row
+        };
+        let mut work = vec![99; tx.scratch_words() + 1];
+        let mut storage = vec![99; tx.key_words() + 1];
+        let session = [5; 32];
+        let bind = |s, recipient, key: [&[i64]; 2]| {
+            s == session && recipient == row.id.recipient && key == row.key
+        };
+        let never = |_: &PreparedKey<'_>| -> Result<(), Error> { panic!() };
+        assert!(
+            tx.with_key(session, 3, row.key, &mut storage[2..], bind, never)
+                .is_err()
+        );
+        assert!(storage.iter().all(|&v| v == 99));
+        for (who, pk) in [(4, row.key), (3, [&[49; 16][..], row.key[1]])] {
+            assert!(
+                tx.with_key(session, who, pk, &mut storage, |_, _, _| panic!(), never)
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            tx.with_key(
+                session,
+                3,
+                [row.key[1], row.key[0]],
+                &mut storage,
+                bind,
+                never
+            ),
+            Err(Error::InvalidShare)
+        );
+        assert!(storage.iter().all(|&v| v == 0));
+        let result = tx.with_key(session, 3, row.key, &mut storage, bind, |key| {
+            for kind in [Sharing::Key, Sharing::Noise(8)] {
+                let mut next = Row { ..row };
+                next.id.kind = kind;
+                let u = [0, 1, 0, -1, 0, 0, 0, 0];
+                if kind == Sharing::Key {
+                    next.u = &u;
+                }
+                let auth = |r: &Row<'_>| r.id == next.id && r.message == next.message;
+                key.encrypt(session, &next, &mut work, auth, |w| {
+                    check_equations(&next, &w);
+                    Ok(())
+                })?;
+            }
+            let fail = |_: Evidence<'_>| -> Result<(), Error> { panic!() };
+            let mut changed = Row { ..row };
+            changed.id.recipient = 1;
+            for (s, r) in [
+                ([6; 32], &row),
+                (session, &changed),
+                (
+                    session,
+                    &Row {
+                        key: [row.key[1], row.key[0]],
+                        ..row
+                    },
+                ),
+                (session, &Row { level: 1, ..row }),
+                (session, &Row { u: &[2; 8], ..row }),
+            ] {
+                assert!(key.encrypt(s, r, &mut work, |_| panic!(), fail).is_err());
+            }
+            // Same bytes and commitment, different role. A prepared key
+            // never substitutes for the caller's row authentication.
+            changed.id = ShareId {
+                kind: Sharing::Key,
+                ..row.id
+            };
+            assert_eq!(
+                key.encrypt(session, &changed, &mut work, |r| r.id == row.id, fail),
+                Err(Error::InvalidShare)
+            );
+            work.fill(99);
+            key.encrypt(
+                session,
+                &row,
+                &mut work,
+                |_| true,
+                |_| Err::<(), _>(Error::Unavailable),
+            )
+        });
+        assert_eq!(result, Err(Error::Unavailable));
+        assert!(work.iter().chain(&storage).all(|&v| v == 0));
+        storage.fill(99);
+        let cancelled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tx.with_key(session, 3, row.key, &mut storage, bind, never)
+        }));
+        assert!(cancelled.is_err());
+        assert!(storage.iter().all(|&v| v == 0));
+    })
 }
 
 #[test]

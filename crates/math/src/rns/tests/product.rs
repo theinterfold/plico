@@ -108,6 +108,78 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
 }
 
 #[test]
+fn prepared_limbs_keep_their_order_and_bounds() {
+    let fields = [m(113), m(193)];
+    let ring = Ring::new(8, &fields).unwrap();
+    let basis = [m(17), m(97)];
+    let aux = Ring::new(8, &basis).unwrap();
+    let (mut table, mut other) = ([0; 16], [0; 16]);
+    let ntt = NegacyclicNtt::new(aux, &[3, 8], &mut table).unwrap();
+    let reversed = NegacyclicNtt::new(aux, &[6, 8], &mut other).unwrap();
+    let ctx = BoundedProduct::new(ring, &ntt, 3, 1).unwrap();
+    let mut inputs = [0; 16];
+    inputs[7] = 3;
+    inputs[8] = -2;
+    let mut storage = [0; 32];
+    assert!(matches!(
+        ctx.prepare_left(&inputs, &mut storage[..31]),
+        Err(PolyError::WrongLength)
+    ));
+    assert!(matches!(
+        ctx.prepare_left(&[4; 16], &mut storage),
+        Err(PolyError::BoundExceeded)
+    ));
+    let prepared = ctx.prepare_left(&inputs, &mut storage).unwrap();
+    let mut scratch = [7; 17];
+    let x = [0, 1, 0, 0, 0, 0, 0, 0];
+    ctx.with_factor(&x, &mut [0; 16], |factor| {
+        // 3X⁷·X wraps to −3; −2·X does not. Revisit limb 0 to detect
+        // an in-place multiplication overwriting the public preparation.
+        for i in [0, 1, 0] {
+            let mut out = vec![];
+            factor.multiply_prepared(&prepared, i, &mut scratch, |v| {
+                out.push(v);
+                Ok(())
+            })?;
+            let mut want = [0; 8];
+            want[i] = [-3, -2][i];
+            assert_eq!(out, want);
+            assert_eq!(scratch, [0; 17]);
+        }
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 2, &mut scratch, |_| panic!()),
+            Err(PolyError::InvalidBasis)
+        );
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 0, &mut scratch[..15], |_| panic!()),
+            Err(PolyError::WrongLength)
+        );
+        scratch.fill(42);
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 1, &mut scratch, |_| Err(PolyError::WrongLength)),
+            Err(PolyError::WrongLength)
+        );
+        assert_eq!(scratch, [0; 17]);
+        Ok(())
+    })
+    .unwrap();
+    // Same auxiliary primes do not establish the order or the lifting window.
+    for (transform, bound) in [(&reversed, 3), (&ntt, 2)] {
+        let other = BoundedProduct::new(ring, transform, bound, 1).unwrap();
+        assert!(
+            other
+                .with_factor(&x, &mut [0; 16], |f| f.multiply_prepared(
+                    &prepared,
+                    0,
+                    &mut scratch,
+                    |_| panic!()
+                ))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn last_pair_of_distinguishable_signed_products() {
     // 17·97 = 2·8·103 + 1. The two constant arrays reach ±824 at X⁷,
     // adjacent residues in the auxiliary basis. A strict check against

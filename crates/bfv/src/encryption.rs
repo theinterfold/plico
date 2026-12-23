@@ -8,7 +8,8 @@ use crate::{
     sharing::{Committee, Sharing},
 };
 use plico_math::rns::{
-    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, Ring, with_temporary_residues,
+    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, PreparedLeft, Ring,
+    with_temporary_residues,
 };
 
 /// The dealer keeps its own share locally. A noise share also names its slot.
@@ -58,6 +59,32 @@ pub struct Transport<'a> {
     scale: u64,
     error_bound: u8,
     words: usize,
+}
+
+/// One authenticated public key, borrowed inside [`Transport::with_key`].
+/// The transport fixes the committee, ordered rings, roots and bounds.
+pub struct PreparedKey<'a> {
+    transport: &'a Transport<'a>,
+    session: [u8; 32],
+    recipient: u8,
+    key: [&'a [i64]; 2],
+    components: [PreparedLeft<'a>; 2],
+}
+
+impl PreparedKey<'_> {
+    /// Require the same session, recipient and key. Authenticate every row
+    /// and supply fresh independent coins, just as for [`Transport::encrypt`].
+    pub fn encrypt<R>(
+        &self,
+        session: [u8; 32],
+        row: &Row<'_>,
+        scratch: &mut [u64],
+        authenticate: impl FnOnce(&Row<'_>) -> bool,
+        consume: impl FnOnce(Evidence<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.transport
+            .encrypt_row(row, Some((self, session)), scratch, authenticate, consume)
+    }
 }
 
 pub(crate) fn check_key(ring: Ring<'_>, key: [&[i64]; 2]) -> Result<(), Error> {
@@ -125,6 +152,50 @@ impl<'a> Transport<'a> {
         self.words
     }
 
+    /// Two components times two auxiliary primes, for every transport limb.
+    pub fn key_words(&self) -> usize {
+        4 * self.ntt.ring().residue_count()
+    }
+
+    /// Prepare one recipient's public key across rows. Authenticate its
+    /// coefficients and commitment in the frozen, versioned session. Supply
+    /// at least [`Self::key_words`] additional words, cleared after admission
+    /// even if authentication or a later row fails. The caller owns the key.
+    pub fn with_key<R>(
+        &self,
+        session: [u8; 32],
+        recipient: u8,
+        key: [&[i64]; 2],
+        storage: &mut [u64],
+        authenticate: impl FnOnce([u8; 32], u8, [&[i64]; 2]) -> bool,
+        use_key: impl FnOnce(&PreparedKey<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let words = self.key_words();
+        if storage.len() < words {
+            return Err(PolyError::WrongLength.into());
+        }
+        with_temporary_residues(storage, |buf| {
+            if usize::from(recipient) >= self.committee.coordinates.len() {
+                return Err(Error::InvalidMembers);
+            }
+            check_key(self.ntt.ring(), key)?;
+            if !authenticate(session, recipient, key) {
+                return Err(Error::InvalidShare);
+            }
+            let (a, b) = buf[..words].split_at_mut(words / 2);
+            use_key(&PreparedKey {
+                transport: self,
+                session,
+                recipient,
+                key,
+                components: [
+                    self.product.prepare_left(key[0], a)?,
+                    self.product.prepare_left(key[1], b)?,
+                ],
+            })
+        })
+    }
+
     fn share_modulus(&self, id: ShareId) -> Result<u64, Error> {
         if id.dealer == id.recipient
             || usize::from(id.dealer.max(id.recipient)) >= self.committee.coordinates.len()
@@ -139,7 +210,11 @@ impl<'a> Transport<'a> {
             .ok_or(Error::InvalidContext)
     }
 
-    fn check(&self, row: &Row<'_>) -> Result<(), Error> {
+    fn check(
+        &self,
+        row: &Row<'_>,
+        prepared: Option<(&PreparedKey<'_>, [u8; 32])>,
+    ) -> Result<(), Error> {
         let q = self.share_modulus(row.id)?;
         let ring = self.ntt.ring();
         let n = ring.degree();
@@ -147,7 +222,13 @@ impl<'a> Transport<'a> {
         {
             return Err(Error::InvalidContext);
         }
-        check_key(ring, row.key)?;
+        if let Some((pk, session)) = prepared {
+            if session != pk.session || row.id.recipient != pk.recipient || row.key != pk.key {
+                return Err(Error::InvalidShare);
+            }
+        } else {
+            check_key(ring, row.key)?;
+        }
         let mut bad = row.message.iter().fold(false, |b, &x| b | (x >= q));
         for &x in row.u {
             bad |= x.unsigned_abs() > 1
@@ -177,13 +258,24 @@ impl<'a> Transport<'a> {
         authenticate: impl FnOnce(&Row<'_>) -> bool,
         consume: impl FnOnce(Evidence<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        self.encrypt_row(row, None, scratch, authenticate, consume)
+    }
+
+    fn encrypt_row<R>(
+        &self,
+        row: &Row<'_>,
+        prepared: Option<(&PreparedKey<'_>, [u8; 32])>,
+        scratch: &mut [u64],
+        authenticate: impl FnOnce(&Row<'_>) -> bool,
+        consume: impl FnOnce(Evidence<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         if scratch.len() < self.words {
             return Err(PolyError::WrongLength.into());
         }
         let ring = self.ntt.ring();
         let (n, size, t) = (ring.degree(), ring.residue_count(), self.t.value());
         with_temporary_residues(scratch, |buf| {
-            self.check(row)?;
+            self.check(row, prepared)?;
             if !authenticate(row) {
                 return Err(Error::InvalidShare);
             }
@@ -203,9 +295,8 @@ impl<'a> Transport<'a> {
                         .invert_public(q.value() - t)
                         .ok_or(PolyError::InvalidBasis)?;
                     for (leg, error, scale) in [(0, row.e0, k0), (1, row.e1, 0)] {
-                        let pk = &row.key[leg][i * n..][..n];
                         let mut j = 0;
-                        factor.multiply(pk, work, |x| {
+                        let emit = |x| {
                             let at = leg * size + i * n + j;
                             // |x| ≤ n·floor(q/2), n≤2^32, term < q·t < 2^124.
                             // Thus |r| ≤ t+n/2+128, inside a signed word.
@@ -218,7 +309,12 @@ impl<'a> Transport<'a> {
                                 .cast_unsigned();
                             j += 1;
                             Ok(())
-                        })?;
+                        };
+                        if let Some((pk, _)) = prepared {
+                            factor.multiply_prepared(&pk.components[leg], i, work, emit)?;
+                        } else {
+                            factor.multiply(&row.key[leg][i * n..][..n], work, emit)?;
+                        }
                     }
                 }
                 Ok(())

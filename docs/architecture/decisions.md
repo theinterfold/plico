@@ -88,4 +88,14 @@ hash. On upgrades review the pin and [upstream notice](https://github.com/TypiCa
 under [#4](https://github.com/theinterfold/plico/issues/4). Recheck the 92 constants,
 all four output words and the [commitment vectors](../../crates/bfv/tests/commitments.rs).
 
+### D21: reuse a recipient's public key
+
+For twelve rows under one recipient key, [`Transport::with_key`](../../crates/bfv/src/encryption.rs)
+checks and transforms the two public components once. Each row still authenticates
+its own label and message and transforms fresh coins. For `k` transport limbs,
+`4nk` additional words save `4k` forward prime transforms per subsequent row.
+The caller can prepare once per distribution to keep one share matrix live.
+Use `encrypt` directly for isolated rows. A checked input cannot authorize a
+second partial decryption: each one consumes its own reserved noise share.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
