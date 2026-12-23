@@ -135,5 +135,12 @@ fn large_permuted_deal_recovers_with_late_replacements() {
     shares[0].values = ring.import_coeffs(&rows[0]).unwrap();
     assert!(selected.recover(&shares, &mut phase, verify).is_err());
     assert!(selected.recover(&shares[1..], &mut phase, verify).is_err());
+    // Even zeros need the same ordered fields as the interpolation weights.
+    let reversed = [(1 << 61) - 1, 257].map(|q| Modulus::new(q).unwrap());
+    shares[0].values = Ring::new(2, &reversed)
+        .unwrap()
+        .import_coeffs(&[0; 4])
+        .unwrap();
+    assert!(selected.recover(&shares, &mut phase, |_, _| true).is_err());
     assert_eq!(phase, [99; 4]);
 }

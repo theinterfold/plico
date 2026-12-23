@@ -7,8 +7,8 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
   provides negacyclic transforms, exact changes of residue basis and bounded
   signed products.
 - [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
-  signed values, deals shares, encrypts and decrypts individual shares, and
-  interpolates a selected quorum.
+  signed values, deals and transports shares, prepares partial decryptions
+  and interpolates a selected quorum.
 
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of

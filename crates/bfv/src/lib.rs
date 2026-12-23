@@ -5,6 +5,7 @@
 #![no_std]
 
 mod decode;
+pub mod decryption;
 pub mod encryption;
 pub mod opening;
 mod product;

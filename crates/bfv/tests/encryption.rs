@@ -18,6 +18,9 @@ fn with_row(test: impl FnOnce(Transport<'_>, Ring<'_>, Row<'_>)) {
     for (t, bound) in [(16, 3), (97, 3), (17, 128)] {
         assert!(Transport::new(group, &ntt, &m(t), &aux, bound).is_err());
     }
+    // A plaintext can fit t=19 but exceed the share field F₁₇.
+    let t = m(19);
+    let larger = Transport::new(group, &ntt, &t, &aux, 3).unwrap();
     let tx = Transport::new(group, &ntt, &basis[0], &aux, 3).unwrap();
     // s=X, pk0=−X·pk1. The wrapped term has the opposite sign.
     let a = [1, -2, 3, 4, 1, 0, 2, -3];
@@ -40,6 +43,16 @@ fn with_row(test: impl FnOnce(Transport<'_>, Ring<'_>, Row<'_>)) {
         e0: &[3; 8],
         e1: &[-3; 8],
     };
+    let mut work = vec![0; larger.scratch_words()];
+    let invalid = Row {
+        message: &[17; 8],
+        ..row
+    };
+    assert!(
+        larger
+            .encrypt::<()>(&invalid, &mut work, |_| panic!(), |_| panic!())
+            .is_err()
+    );
     test(tx, ring, row)
 }
 

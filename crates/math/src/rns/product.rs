@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use super::{Modulus, Ntt, Poly, PolyError, Ring, with_temporary_residues};
+use super::{Coeff, Modulus, Ntt, Poly, PolyError, Ring, with_temporary_residues};
 
 /// Signed integer convolution in a public two-prime window.
 pub struct BoundedProduct<'r> {
+    ciphertext: Ring<'r>,
     transform: Ntt<'r>,
     bounds: [u64; 2],
     inverse: u64,
@@ -20,7 +21,7 @@ impl<'r> BoundedProduct<'r> {
     /// Require two auxiliary primes coprime to every ciphertext limb, at the
     /// same degree `n`. Their product must exceed `2n·left_bound·right_bound`.
     pub fn new(
-        ciphertext: Ring<'_>,
+        ciphertext: Ring<'r>,
         transform: Ntt<'r>,
         left_bound: u64,
         right_bound: u64,
@@ -44,6 +45,7 @@ impl<'r> BoundedProduct<'r> {
         }
         let inverse = q.invert_public(p.q).ok_or(PolyError::InvalidBasis)?;
         Ok(Self {
+            ciphertext,
             transform,
             bounds: [left_bound, right_bound],
             inverse,
@@ -53,13 +55,13 @@ impl<'r> BoundedProduct<'r> {
 
     fn prepare<'a>(
         &'a self,
-        input: &[i64],
+        input: impl Iterator<Item = i64> + Clone,
         bound: u64,
         scratch: &'a mut [u64],
     ) -> Result<Poly<'a, Ntt<'a>, &'a mut [u64]>, PolyError> {
         let ring = self.transform.ring();
         let mut invalid = false;
-        for &x in input {
+        for x in input.clone() {
             invalid |= x.unsigned_abs() > bound;
         }
         if invalid {
@@ -67,7 +69,7 @@ impl<'r> BoundedProduct<'r> {
         }
         let words = &mut scratch[..ring.residue_count()];
         for (limb, m) in words.chunks_exact_mut(ring.degree()).zip(ring.moduli()) {
-            for (dst, &x) in limb.iter_mut().zip(input) {
+            for (dst, x) in limb.iter_mut().zip(input.clone()) {
                 let r = m.reduce(u128::from(x.unsigned_abs())).value;
                 let mut value = r;
                 cmov::Cmov::cmovnz(&mut value, &m.reduce_once(m.q - r), u8::from(x < 0));
@@ -90,11 +92,40 @@ impl<'r> BoundedProduct<'r> {
             return Err(PolyError::WrongLength);
         }
         with_temporary_residues(scratch, |scratch| {
-            let right = self.prepare(right, self.bounds[1], scratch)?;
+            let right = self.prepare(right.iter().copied(), self.bounds[1], scratch)?;
             use_factor(&PreparedFactor {
                 context: self,
                 right,
             })
+        })
+    }
+
+    /// Multiply one centered limb of two coefficient polynomials without
+    /// materializing signed copies. Supply `4n` words, cleared after admission.
+    pub fn multiply_centered(
+        &self,
+        left: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        right: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        limb: usize,
+        scratch: &mut [u64],
+        emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        if left.ring() != self.ciphertext || right.ring() != self.ciphertext {
+            return Err(PolyError::RingMismatch);
+        }
+        let n = self.ciphertext.degree();
+        if scratch.len() < 4 * n {
+            return Err(PolyError::WrongLength);
+        }
+        let (a, b) = (left.centered_limb(limb)?, right.centered_limb(limb)?);
+        with_temporary_residues(scratch, |work| {
+            let (left, right) = work.split_at_mut(2 * n);
+            let right = self.prepare(b, self.bounds[1], right)?;
+            PreparedFactor {
+                context: self,
+                right,
+            }
+            .product(a, left, emit)
         })
     }
 }
@@ -107,29 +138,39 @@ impl PreparedFactor<'_> {
         &self,
         left: &[i64],
         scratch: &mut [u64],
-        mut emit: impl FnMut(i128) -> Result<(), PolyError>,
+        emit: impl FnMut(i128) -> Result<(), PolyError>,
     ) -> Result<(), PolyError> {
-        let ctx = self.context;
-        let ring = ctx.transform.ring();
+        let ring = self.context.transform.ring();
         if left.len() != ring.degree() || scratch.len() < ring.residue_count() {
             return Err(PolyError::WrongLength);
         }
         with_temporary_residues(scratch, |scratch| {
-            let mut a = ctx.prepare(left, ctx.bounds[0], scratch)?;
-            a.try_mul_assign(&self.right)?;
-            let a = a.into_coeffs();
-            let (lo, hi) = a.residues().split_at(ring.degree());
-            let (p, q) = (&ring.moduli()[0], &ring.moduli()[1]);
-            for (&x, &y) in lo.iter().zip(hi) {
-                // x may exceed q. The digit is (y−x)/p mod q. The lift
-                // x+p·digit is below pq < 2^124 before the signed correction.
-                let diff = y + q.q - q.reduce(u128::from(x)).value;
-                let digit = q.mul_reduced(diff, ctx.inverse);
-                let z = i128::from(x) + i128::from(p.q) * i128::from(digit);
-                emit(z - ctx.product * i128::from(z > ctx.product / 2))?;
-            }
-            Ok(())
+            self.product(left.iter().copied(), scratch, emit)
         })
+    }
+
+    fn product(
+        &self,
+        left: impl Iterator<Item = i64> + Clone,
+        scratch: &mut [u64],
+        mut emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        let ctx = self.context;
+        let ring = ctx.transform.ring();
+        let mut a = ctx.prepare(left, ctx.bounds[0], scratch)?;
+        a.try_mul_assign(&self.right)?;
+        let a = a.into_coeffs();
+        let (lo, hi) = a.residues().split_at(ring.degree());
+        let (p, q) = (&ring.moduli()[0], &ring.moduli()[1]);
+        for (&x, &y) in lo.iter().zip(hi) {
+            // x may exceed q. The digit is (y−x)/p mod q. The lift
+            // x+p·digit is below pq < 2^124 before the signed correction.
+            let diff = y + q.q - q.reduce(u128::from(x)).value;
+            let digit = q.mul_reduced(diff, ctx.inverse);
+            let z = i128::from(x) + i128::from(p.q) * i128::from(digit);
+            emit(z - ctx.product * i128::from(z > ctx.product / 2))?;
+        }
+        Ok(())
     }
 }
 

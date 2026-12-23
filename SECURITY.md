@@ -19,6 +19,10 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   slot and authorized target one-to-one per key and member. Reject reuse in
   either direction across workers, failures and restarts. Persist publications
   before sending and replay their exact bytes. Stop on ambiguous history.
+- Authenticate both ciphertext components and the aggregate key and noise
+  shares against the reservation. A partial decryption exposes a prefix of
+  each limb. Enforce any zero-tail requirement separately in the application
+  or proof statement.
 
 ## Cleanup
 
@@ -29,7 +33,7 @@ including on validation or worker failure. The caller clears refused inputs.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
 error or Rust unwinding. This includes conversion bytes, products, projection,
-decoding and transport evidence. Fill temporary operands inside their scope.
+decoding, transport and partial decryption evidence. Fill temporary operands inside their scope.
 If a capacity check fails, the caller still owns both buffers.
 
 Callers clear input storage, sampler state, partial and retained outputs,

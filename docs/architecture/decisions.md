@@ -24,6 +24,7 @@ authenticated records, proof adapters and persistence.
 | D16 | Accept parameters, draws and reservation callbacks from the caller. | Only the application can authenticate a restored share and prevent reuse across restarts. |
 | D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
+| D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
 
 ### D9: one reciprocal per modulus
 

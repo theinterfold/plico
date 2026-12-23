@@ -161,6 +161,26 @@ impl<'r, Form, S: AsRef<[u64]>> Poly<'r, Form, S> {
     }
 }
 
+impl<S: AsRef<[u64]>> Poly<'_, Coeff, S> {
+    /// Signed coefficients of one limb, in `[-q/2, q/2)`. This lift is
+    /// independent for each limb; it does not reconstruct the CRT integer.
+    pub fn centered_limb(
+        &self,
+        index: usize,
+    ) -> Result<impl DoubleEndedIterator<Item = i64> + ExactSizeIterator + Clone, PolyError> {
+        let q = self
+            .ring
+            .moduli
+            .get(index)
+            .ok_or(PolyError::InvalidBasis)?
+            .q;
+        let n = self.ring.degree;
+        Ok(self.residues()[index * n..][..n]
+            .iter()
+            .map(move |&x| x as i64 - i64::from(x >= q.div_ceil(2)) * q as i64))
+    }
+}
+
 impl Poly<'_, Coeff, &mut [u64]> {
     /// Sets `aᵢⱼ = (aᵢⱼ + bᵢⱼ) mod qᵢ` in place. A different degree or
     /// ordered basis returns [`PolyError::RingMismatch`] before any write.
