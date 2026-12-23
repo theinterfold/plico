@@ -3,7 +3,43 @@
 #[path = "../../../testing/fixtures.rs"]
 mod fixtures;
 use fixtures::{Basis, degrees, modulus, primes};
-use plico_math::rns::{BoundedProduct, PolyError, ProductDigits, Ring};
+use plico_math::rns::{BoundedProduct, PolyError, ProductDigits, Ring, SplitProduct};
+
+#[test]
+fn split_checks_the_digit_range_on_a_wide_plan() {
+    // At degree 63 the full product is 64·(2⁶¹−1)² > i128::MAX.
+    // The balanced digits of 2⁶¹−1 are 2³⁰ and −1. Neither contribution
+    // needs a wide output, even when the plan covers the unsplit product.
+    let fields = [modulus((1 << 62) - 1)];
+    let ring = Ring::new(64, &fields).unwrap();
+    let b = fields[0].value() / 2;
+    let mut basis = Basis::new(64, &primes(64, 61, 3));
+    let t = basis.transform();
+    let plan = BoundedProduct::new(ring, &t, b, b).unwrap();
+    let values = [b; 64];
+    let a = ring.import_coeffs(&values).unwrap();
+    let mut work = [99; 2 * 3 * 64];
+    assert_eq!(
+        plan.multiply_centered(&a, &a, 0, &mut work, |_| panic!()),
+        Err(PolyError::BoundExceeded)
+    );
+    assert_eq!(work, [0; 2 * 3 * 64]);
+    work.fill(99);
+    let mut last = [0; 2];
+    plan.multiply_centered_split(&a, &a, 0, &mut work, |i, part| {
+        if i == 63 {
+            match part {
+                SplitProduct::High(x) => last[0] = x,
+                SplitProduct::Low(x) => last[1] = x,
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let sum = 64 * i128::from(b);
+    assert_eq!(last, [sum << 30, -sum]);
+    assert_eq!(work, [0; 2 * 3 * 64]);
+}
 
 #[test]
 fn narrow_lift_can_cross_the_endpoint_before_the_last_digit() {

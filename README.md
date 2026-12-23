@@ -34,7 +34,9 @@ Otherwise it uses two products if `P > 2n·b·2³⁰` and rejects smaller window
 Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms
 require degree `n ≥ 8` and primes congruent to `1` modulo `2n`. The
 [sharing API](crates/bfv/src/sharing.rs) supports up to 255 members and
-256 prime limbs. Each prime must exceed the committee size.
+256 share primes, each larger than the committee size. This limit applies
+only to the labelled shares. Auxiliary prime counts depend on the caller's
+choice of transform and available storage.
 
 Applications own parameter selection, authentication, proofs, persistent
 state and wire formats. Keep their interoperability tests with the integration.

@@ -223,9 +223,10 @@ impl<'r> BoundedProduct<'r> {
 
     /// Split the centered left limb as `B·h + l`, `B = 2³¹`. The left
     /// bound applies to each digit and must be at least [`SplitProduct::BOUND`].
-    /// Emit all `n` high products, then all `n` low products, each indexed
-    /// from zero. The caller owns retained partial results. The same `2mn`
-    /// scratch words cover both passes and are cleared after admission.
+    /// Only the digit products must fit `i128`. Emit all `n` high products,
+    /// then all `n` low products, each indexed from zero. The caller owns
+    /// retained partial results. Both passes share `2mn` scratch words,
+    /// cleared after admission.
     pub fn multiply_centered_split(
         &self,
         left: &Poly<'_, Coeff, impl AsRef<[u64]>>,
@@ -243,16 +244,22 @@ impl<'r> BoundedProduct<'r> {
             // at a negative tie. The right operand stays transformed.
             const B: i64 = SplitProduct::RADIX;
             let high = |x: i64| (x + B / 2) >> B.ilog2();
+            // A plan may also cover the unsplit product. Use the tighter
+            // digit bound when checking the range of each i128 output.
+            let digits = Self {
+                bounds: [SplitProduct::BOUND, self.bounds[1]],
+                ..*self
+            };
             let mut j = 0;
             let high_product = factor.product(a.clone().map(high), work)?;
-            self.lift(high_product, |v| {
+            digits.lift(high_product, |v| {
                 emit(j, SplitProduct::High(v))?;
                 j += 1;
                 Ok(())
             })?;
             j = 0;
             let low_product = factor.product(a.map(|x| x - B * high(x)), work)?;
-            self.lift(low_product, |v| {
+            digits.lift(low_product, |v| {
                 emit(j, SplitProduct::Low(v))?;
                 j += 1;
                 Ok(())
