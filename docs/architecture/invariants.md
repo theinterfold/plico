@@ -16,9 +16,9 @@ Both crates support [public inputs only](../../SECURITY.md). Run
 | A7 | Require disjoint auxiliary primes with `P > 2nAB` for signed products and `P > tnQ` for ciphertext multiplication. | [Reach the last signed pair][bounded] and [reject insufficient capacity, overlap and degree mismatch][arithmetic]. |
 | A8 | Public shapes and bounds determine table sizes, scratch and Horner reduction intervals. | [Reject short buffers][arithmetic] and [compare a large permuted deal with direct sums of powers][sharing]. |
 | A9 | Preserve the sampled integer in every limb. Signed reductions satisfy `d = x + qr` with `d` centered. | [Check split carries][sampling], [both encryption equations][encryption] and [wide signed partial decryptions with ascending native prefixes][decryption]. |
-| A10 | Roots fix ordered slots. Draw IDs separate jobs, purposes, slots, coefficients, limbs, powers and retries. | [Evaluate `X` directly][large], [force retries][sampling] and [test both sides of the mask cutoff][sharing]. |
+| A10 | Roots fix ordered slots. Draw IDs separate jobs, purposes, slots, coefficients, limbs, powers and retries. V1 fixes packing, domains, order and digest bytes. | [Evaluate `X` directly][large], [force retries][sampling], [test the mask cutoff][sharing] and check [V1 carriers and tags][safe] and [ordered commitments][v1]. |
 | A11 | Deal row `r` to `coordinates[r]−1`. Check the selected quorum and verify all shares before interpolating at original `id+1`. | [Reject duplicate, foreign or mismatched shares][sharing] and [recover after decryption in reverse arrival order][roundtrip]. |
-| A12 | Clear stored scalars on drop and admitted scratch on return, error or unwinding. Consume a reserved noise owner once. | [Check scalar drop][rns], [slice tails and unwinding][poly], [late encryption failure][encryption], [failed consumption][opening] and [compile-time rejection of reuse][owner]. |
+| A12 | Clear stored scalars on drop and admitted scratch on return, error or unwinding. Consume a reserved noise owner once. | [Check scalar drop][rns], [slice tails and unwinding][poly], [late encryption failure][encryption], [failed consumption][opening], [cancelled prefix hashing][decryption] and [compile-time rejection of reuse][owner]. |
 
 ## Future requirements
 
@@ -49,3 +49,5 @@ Keep IDs stable. Update each guarantee and its check together.
 [roundtrip]: ../../crates/bfv/tests/roundtrip.rs
 [opening]: ../../crates/bfv/tests/opening.rs
 [owner]: ../../crates/bfv/src/opening.rs
+[safe]: ../../crates/bfv/src/v1/tests.rs
+[v1]: ../../crates/bfv/tests/v1.rs

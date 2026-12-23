@@ -8,7 +8,7 @@ use crate::{
     sharing::{Committee, Sharing},
 };
 use plico_math::rns::{
-    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, with_temporary_residues,
+    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, Ring, with_temporary_residues,
 };
 
 /// The dealer keeps its own share locally. A noise share also names its slot.
@@ -58,6 +58,24 @@ pub struct Transport<'a> {
     scale: u64,
     error_bound: u8,
     words: usize,
+}
+
+pub(crate) fn check_key(ring: Ring<'_>, key: [&[i64]; 2]) -> Result<(), Error> {
+    if key.iter().any(|pk| pk.len() != ring.residue_count()) {
+        return Err(Error::InvalidContext);
+    }
+    let mut bad = false;
+    for pk in key {
+        for (limb, m) in pk.chunks_exact(ring.degree()).zip(ring.moduli()) {
+            for &x in limb {
+                bad |= x.unsigned_abs() > m.value() / 2
+            }
+        }
+    }
+    if bad {
+        return Err(PolyError::BoundExceeded.into());
+    }
+    Ok(())
 }
 
 impl<'a> Transport<'a> {
@@ -125,25 +143,17 @@ impl<'a> Transport<'a> {
         let q = self.share_modulus(row.id)?;
         let ring = self.ntt.ring();
         let n = ring.degree();
-        if row.level != 0
-            || row.key.iter().any(|pk| pk.len() != ring.residue_count())
-            || [row.message.len(), row.u.len(), row.e0.len(), row.e1.len()] != [n; 4]
+        if row.level != 0 || [row.message.len(), row.u.len(), row.e0.len(), row.e1.len()] != [n; 4]
         {
             return Err(Error::InvalidContext);
         }
+        check_key(ring, row.key)?;
         let mut bad = row.message.iter().fold(false, |b, &x| b | (x >= q));
         for &x in row.u {
             bad |= x.unsigned_abs() > 1
         }
         for &x in row.e0.iter().chain(row.e1) {
             bad |= x.unsigned_abs() > self.error_bound
-        }
-        for pk in row.key {
-            for (limb, m) in pk.chunks_exact(n).zip(ring.moduli()) {
-                for &x in limb {
-                    bad |= x.unsigned_abs() > m.value() / 2
-                }
-            }
         }
         if bad {
             return Err(PolyError::BoundExceeded.into());

@@ -23,6 +23,10 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   shares against the reservation. A partial decryption exposes a prefix of
   each limb. Enforce any zero-tail requirement separately in the application
   or proof statement.
+- For V1, authenticate the transcript version, ordered basis, session,
+  roster, member, role, slot and prefix width separately. Key and noise
+  aggregates share a domain. A trailing zero can coincide with padding.
+  Reuse a digest only with the exact authenticated values it committed to.
 
 ## Cleanup
 
@@ -33,8 +37,14 @@ including on validation or worker failure. The caller clears refused inputs.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
 error or Rust unwinding. This includes conversion bytes, products, projection,
-decoding, transport and partial decryption evidence. Fill temporary operands inside their scope.
+decoding, transport and partial decryption evidence. Fill temporary operands
+inside their scope.
 If a capacity check fails, the caller still owns both buffers.
+
+V1 clears each packed integer, the field word passed to the sponge and the
+four stored state words on drop. Field arithmetic branches on values. Digit
+temporaries, copies made during field conversion and permutation intermediates
+have no clearing guarantee. Only hash public inputs.
 
 Callers clear input storage, sampler state, partial and retained outputs,
 quotients, callback and worker copies, unguarded conversions and spare

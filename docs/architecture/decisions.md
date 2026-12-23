@@ -25,6 +25,7 @@ authenticated records, proof adapters and persistence.
 | D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 | D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
+| D20 | Keep [V1 SAFE](#d20-v1-safe) optional and private to BFV except for the commitment functions. | Stream carriers into a fixed state. Arithmetic callers need no field or hash dependencies. |
 
 ### D9: one reciprocal per modulus
 
@@ -60,5 +61,21 @@ For degree `n` and coefficient bounds `A,B`, two auxiliary primes with product
 compute `r = center_Q(tX)` and reconstruct `(tX−r)/Q` modulo `P`. The middle
 component contains two cross terms. `P > tnQ` covers both after rounding.
 Caller-sized tables and five scratch polynomials avoid storing wide numerators.
+
+### D20: V1 SAFE
+
+The [V1 bindings](../../crates/bfv/src/v1) adapt the [witness](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/zk/witness/src)
+and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
+`sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
+arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
+normal and build graph grows from two external packages to 48 on Apple ARM
+and 46 on browser WASM. The default graph stays unchanged.
+
+The [TACEO 0.2.1 source](https://github.com/TaceoLabs/eddsa-babyjubjub/tree/4d3e9b43643f5821d1d5a73aebcdd5d697bfa84a/poseidon2/src)
+supplies only the width-four permutation and constants. Specializing `perm.rs`
+and `bn254/t4.rs` avoids the package's `std` and `getrandom` dependencies.
+On upgrades, review both files and the [MIT notice](../../crates/bfv/src/v1/LICENSE-MIT)
+under [#4](https://github.com/theinterfold/plico/issues/4). Compare every
+constant, all four output words and the [commitment vectors](../../crates/bfv/tests/v1.rs).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

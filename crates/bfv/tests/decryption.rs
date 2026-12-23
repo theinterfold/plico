@@ -156,3 +156,84 @@ fn signed_quotients_cross_the_word_boundary() {
         }
     }
 }
+
+#[cfg(feature = "v1")]
+#[test]
+fn v1_opening_checks_records_and_clears_on_cancelled_hash() {
+    use plico_bfv::{sharing::Sharing, v1};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let fields = [17, 97].map(modulus);
+    let ring = Ring::new(8, &fields).unwrap();
+    let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
+    let mut basis = Basis::new(8, &[193, 241]);
+    let aux = basis.transform();
+    let dec = Decryption::new(group, &aux, 3).unwrap();
+    let mut work = vec![99; dec.scratch_words()];
+    // With c₀ = key = noise = 1 at each position, c₁ = −2 (constant)
+    // gives exactly zero. Adding q at zero would produce a noncanonical d.
+    let key = [1; 16];
+    let mut c1 = [0; 16];
+    c1[0] = 15;
+    c1[8] = 95;
+    let [key, c1] = [&key, &c1].map(|row| ring.import_coeffs(row).unwrap());
+    let ct = [&key, &c1];
+    let digest = v1::aggregate(&key).unwrap();
+    let target = v1::ciphertext(v1::Basis::Threshold, ct).unwrap();
+    // Equal key and noise values have equal digests. The application must
+    // match the role and reserved slot even when all digest bytes match.
+    let records = [(Sharing::Key, digest), (Sharing::Noise(SLOT.index), digest)];
+    for fault in 0..6 {
+        let mut supplied = records;
+        let mut expected = target;
+        let mut noise = [1; 16];
+        match fault {
+            0 => supplied.swap(0, 1),
+            1 => supplied[0].1[0] ^= 1,
+            2 => noise[15] ^= 1,
+            3 => expected[31] ^= 1,
+            4 => supplied[1].0 = Sharing::Noise(SLOT.index + 1),
+            _ => (),
+        }
+        work.fill(99);
+        let owner = Opening::reserve(group, SLOT, target, &mut noise, |_, _, _| true).unwrap();
+        let mut visited = 0;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            dec.open(
+                owner,
+                ct,
+                &key,
+                &mut work,
+                |slot, t, e| {
+                    t == expected
+                        && supplied
+                            == [
+                                (Sharing::Key, v1::aggregate(&key).unwrap()),
+                                (Sharing::Noise(slot.index), v1::aggregate(e).unwrap()),
+                            ]
+                },
+                |w| {
+                    // Simulate cancellation after the first limb has been absorbed.
+                    v1::decryption_share(
+                        ring,
+                        3,
+                        w.prefix().inspect(|row| {
+                            assert_eq!(*row, [0; 3]);
+                            visited += 1;
+                            assert_eq!(visited, 1, "cancel");
+                        }),
+                    )
+                },
+            )
+        }));
+        if fault == 5 {
+            assert_eq!(visited, 2);
+            assert!(result.is_err());
+        } else {
+            assert_eq!(visited, 0);
+            assert_eq!(result.unwrap(), Err(Error::InvalidShare));
+        }
+        assert_eq!(noise, [0; 16]);
+        assert!(work.iter().all(|&x| x == 0));
+    }
+}

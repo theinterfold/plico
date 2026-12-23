@@ -13,8 +13,9 @@ lints=(-D warnings -F unsafe_code -F clippy::disallowed_methods
        -F clippy::disallowed_types -F clippy::disallowed_macros)
 cargo fmt --all --check
 cargo check --workspace --locked
-cargo clippy --workspace --locked --all-targets -- "${lints[@]}"
-cargo test --workspace --locked
-cargo test --workspace --locked --release -- "$@"
-cargo clippy --workspace --locked --target wasm32-unknown-unknown --lib -- "${lints[@]}"
-cargo build --workspace --locked --target wasm32-unknown-unknown --release
+all=(--workspace --locked --all-features)
+cargo clippy "${all[@]}" --all-targets -- "${lints[@]}"
+cargo test "${all[@]}"
+cargo test "${all[@]}" --release -- "$@"
+cargo clippy "${all[@]}" --target wasm32-unknown-unknown --lib -- "${lints[@]}"
+cargo build "${all[@]}" --target wasm32-unknown-unknown --release
