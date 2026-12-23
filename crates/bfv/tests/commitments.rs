@@ -2,10 +2,34 @@
 #![cfg(feature = "v1")]
 
 use plico_bfv::{
+    Error,
     sharing::Committee,
     v1::{Basis, Commitments},
 };
 use plico_math::rns::{Modulus, Ring};
+
+fn digest(hex: &str) -> [u8; 32] {
+    core::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+}
+
+#[test]
+fn transport_key_packs_three_wide_digits_per_field() {
+    // A 62-bit prime gives 61-bit centered magnitudes. V1 adds 2^64
+    // to each coefficient and packs three 68-bit digits per field.
+    // Truncating a digit to u64 loses bit 64 for +b and for the padding
+    // at the end of each component, while −b fits in the low word.
+    let q = (1_u64 << 62) - (1 << 16) + 1;
+    let fields = [Modulus::new(q).unwrap()];
+    let ring = Ring::new(8, &fields).unwrap();
+    let b = (q / 2) as i64;
+    let key = [[b, -b, 1, -1, 0, 7, -7, b], [-1, b, 0, -b, 2, -2, 1, -1]];
+    // V1 compute_dkg_pk_commitment (08b4dab), reversing each component.
+    let expected = "137b748ebaa557176d28f1719dc17fece5441f1442f9a76f56a969164884b8e2";
+    assert_eq!(
+        Commitments::default().transport_key(ring, [&key[0], &key[1]]),
+        Ok(digest(expected))
+    );
+}
 
 #[test]
 fn commitments_match_v1_and_bind_order_and_shape() {
@@ -45,10 +69,7 @@ fn commitments_match_v1_and_bind_order_and_shape() {
         "14a5c95a03c1527093877cdd5402af6f8d9d9f89e04df9d266e32edc96669c9f",
     ];
     for (got, hex) in actual.iter().zip(expected) {
-        assert_eq!(
-            *got,
-            core::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-        );
+        assert_eq!(*got, digest(hex));
     }
     assert_ne!(v1.transport_key(ring, [&b, &a]).unwrap(), actual[0]);
     assert!(v1.transport_key(ring, [&a, &b[1..]]).is_err());
@@ -75,10 +96,11 @@ fn commitments_match_v1_and_bind_order_and_shape() {
         root(2, 2, &msg, 2),
         root(2, 1, &msg, 0),
         root(2, 1, &msg, 3),
-        root(2, 1, &msg[1..], 2),
-        root(2, 1, &[qs[1]; 8], 2),
     ] {
-        assert!(invalid.is_err());
+        assert_eq!(invalid, Err(Error::InvalidContext));
+    }
+    for row in [&msg[1..], &[qs[1]; 8]] {
+        assert_eq!(root(2, 1, row, 2), Err(Error::InvalidShare));
     }
     let [x, y] = polys.each_ref();
     // Both rows are canonical under the same ordered pair of moduli.

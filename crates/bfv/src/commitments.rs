@@ -71,6 +71,8 @@ impl Commitments {
 
     /// Bind one native share row to its recipient, threshold limb and chunk layout.
     /// The dealer and the key or noise role are absent from this transcript.
+    /// An invalid recipient, limb or chunk size gives [`Error::InvalidContext`].
+    /// A wrong row length or noncanonical residue gives [`Error::InvalidShare`].
     pub fn share_root(
         &self,
         committee: Committee<'_>,
@@ -89,9 +91,10 @@ impl Commitments {
         if usize::from(recipient) >= committee.coordinates.len()
             || chunk == 0
             || !n.is_multiple_of(chunk)
-            || message.len() != n
-            || message.iter().fold(false, |bad, &v| bad | (v >= q.value()))
         {
+            return Err(Error::InvalidContext);
+        }
+        if message.len() != n || message.iter().fold(false, |bad, &v| bad | (v >= q.value())) {
             return Err(Error::InvalidShare);
         }
         let packing = Basis::Threshold.packing(ring)?;

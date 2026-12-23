@@ -73,6 +73,14 @@ and 47 on browser WASM. The default graph stays unchanged.
 
 [fast-poseidon2](https://github.com/TypiCal25/fast-poseidon2/tree/01c62c346616e5eb3be6f9b74e1e5eea223c20be)
 supplies the BN254 width-four permutation and constants with `std` disabled.
+On x86-64 it [enables `ark-ff/asm`](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/Cargo.toml#L19-L22).
+The [generated field code](https://github.com/arkworks-rs/algebra/blob/7ad88c46e859a94ab8e0b19fd8a217c3dc472f1c/ff-macros/src/montgomery/mul.rs#L40-L71)
+also requires BMI2, ADX and an `asm` feature in the crate defining the field.
+[`ark-bn254` 0.5.0](https://github.com/arkworks-rs/algebra/blob/df907e8c1601a898c2903ed7ab7bbbb10607f36b/curves/bn254/Cargo.toml#L28-L33)
+declares no such feature, so its scalar multiplication uses Rust. On compatible
+Linux hosts the [full suite](../../testing/test.sh) repeats the V1 vectors with
+both CPU features enabled.
+
 The [TACEO reference](https://github.com/TaceoLabs/eddsa-babyjubjub/blob/4d3e9b43643f5821d1d5a73aebcdd5d697bfa84a/poseidon2/Cargo.toml)
 requires `getrandom` even with defaults off. `Commitments` decodes the public
 table once using temporary allocations, then borrows its 2,944 bytes for each
