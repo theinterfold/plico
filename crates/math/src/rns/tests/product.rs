@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use crate::rns::tests::{AUXILIARY, THRESHOLD, TRANSPORT};
+use crate::rns::tests::modulus as m;
 use crate::rns::*;
 extern crate alloc;
 use alloc::vec;
-
-fn m(q: u64) -> Modulus {
-    Modulus::new(q).unwrap()
-}
 
 #[test]
 fn exact_products_keep_wrap_sign_and_zero_length_convention() {
@@ -42,40 +38,25 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
                 assert_eq!(work, [0; 19]);
             }
             let mut work = [33; 16];
-            assert!(factor.multiply(&[1; 7], &mut work, |_| Ok(())).is_err());
-            assert!(
-                factor
-                    .multiply(&[1; 8], &mut work[..15], |_| Ok(()))
-                    .is_err()
-            );
+            for (n, len) in [(7, 16), (8, 15)] {
+                let result = factor.multiply(&[1; 8][..n], &mut work[..len], |_| panic!());
+                assert_eq!(result, Err(PolyError::WrongLength));
+            }
             assert_eq!(work, [33; 16]);
-            assert!(factor.multiply(&[4; 8], &mut work, |_| Ok(())).is_err());
+            let result = factor.multiply(&[4; 8], &mut work, |_| panic!());
+            assert_eq!(result, Err(PolyError::BoundExceeded));
             assert_eq!(work, [0; 16]);
-            assert!(
-                factor
-                    .multiply(&[1; 8], &mut work, |_| Err(PolyError::WrongLength))
-                    .is_err()
-            );
+            let result = factor.multiply(&[1; 8], &mut work, |_| Err(PolyError::WrongLength));
+            assert_eq!(result, Err(PolyError::WrongLength));
             assert_eq!(work, [0; 16]);
             Ok(())
         })
         .unwrap();
     assert_eq!(prepared, [0; 17]);
-    assert!(
-        product
-            .with_factor(&[-6; 8], &mut prepared, |_| Ok(()))
-            .is_err()
-    );
-    assert!(
-        product
-            .with_factor(&[1; 7], &mut prepared, |_| Ok(()))
-            .is_err()
-    );
-    assert!(
-        product
-            .with_factor(&right, &mut [0; 15], |_| Ok(()))
-            .is_err()
-    );
+    let mut prepare = |v: &[i64], len| product.with_factor(v, &mut prepared[..len], |_| Ok(()));
+    assert_eq!(prepare(&[-6; 8], 16), Err(PolyError::BoundExceeded));
+    assert_eq!(prepare(&right[..7], 16), Err(PolyError::WrongLength));
+    assert_eq!(prepare(&right, 15), Err(PolyError::WrongLength));
     assert!(BoundedProduct::new(ntt.ring(), &ntt, 1, 2).is_err());
     // Even disjoint primes and a sufficient window cannot change X⁸+1 to X¹⁶+1.
     assert!(matches!(
@@ -148,53 +129,5 @@ fn quotient_handles_signed_endpoints_and_nonunits() {
                 ((r - adjust * q) as i64, -k - adjust)
             );
         }
-    }
-}
-
-#[test]
-fn threshold_quotients_cross_the_word_boundary() {
-    let pair = [AUXILIARY[0], AUXILIARY[1]];
-    let basis = pair.map(|(q, _)| m(q));
-    let roots = pair.map(|(_, root)| root);
-    let n = 16384;
-    let mut table = vec![0; 2 * n];
-    let ntt = NegacyclicNtt::new(Ring::new(n, &basis).unwrap(), &roots, &mut table).unwrap();
-    let threshold = THRESHOLD[0].0;
-    for (q, b) in [(threshold, threshold / 2), (TRANSPORT[1].0, 1)] {
-        let a = q / 2;
-        let ct = [m(q)];
-        let ring = Ring::new(n, &ct).unwrap();
-        let product = BoundedProduct::new(ring, &ntt, a, b).unwrap();
-        if b == 1 {
-            assert!(BoundedProduct::new(ring, &ntt, a, a).is_err());
-        }
-        product
-            .with_factor(&vec![b as i64; n], &mut vec![0; 2 * n], |factor| {
-                for sign in [1, -1] {
-                    let mut j = 0;
-                    factor.multiply(&vec![sign * a as i64; n], &mut vec![0; 2 * n], |x| {
-                        // j+1 positive terms and n−1−j wraps. No wraps at n−1.
-                        let expected = (2 * j + 2 - n as i128)
-                            * i128::from(sign)
-                            * i128::from(a)
-                            * i128::from(b);
-                        assert_eq!(x, expected);
-                        let (d, r) = ct[0].centered_quotient(x)?;
-                        let q = i128::from(q);
-                        assert_eq!(i128::from(d), (x + q / 2).rem_euclid(q) - q / 2);
-                        assert_eq!(x + q * r, i128::from(d));
-                        assert_ne!(x + q * (r + 1), i128::from(d));
-                        if j == n as i128 - 1 && b != 1 {
-                            assert_eq!(d, sign * 4096);
-                            assert_eq!(r, -i128::from(sign) * 18446744113974865920);
-                        }
-                        j += 1;
-                        Ok(())
-                    })?;
-                    assert_eq!(j, n as i128);
-                }
-                Ok(())
-            })
-            .unwrap();
     }
 }

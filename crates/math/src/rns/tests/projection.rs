@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 use super::*;
+use crate::rns::tests::modulus as m;
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 
 fn project(q: &[u64], targets: &[u64], n: usize, input: &[u64], centered: bool) -> Vec<u64> {
-    let basis = |qs: &[u64]| {
-        qs.iter()
-            .map(|&q| Modulus::new(q).unwrap())
-            .collect::<Vec<_>>()
-    };
+    let basis = |qs: &[u64]| qs.iter().copied().map(m).collect::<Vec<_>>();
     let (src, dst) = (basis(q), basis(targets));
     let (src, dst) = (Ring::new(n, &src).unwrap(), Ring::new(n, &dst).unwrap());
     let mut table = vec![0; Projection::table_words(src, dst).unwrap()];
@@ -72,8 +69,9 @@ fn every_small_crt_tuple_in_both_orders() {
 
 #[test]
 fn wide_endpoints_use_the_whole_basis() {
-    let q = crate::rns::tests::THRESHOLD.map(|(q, _)| q);
-    let dst = [4611686018326724609, 100, q[4]];
+    // Pairwise coprime powers of distinct primes, product wider than u128.
+    let q = [3_u64.pow(38), 5_u64.pow(26), 7_u64.pow(21), 11_u64.pow(17)];
+    let dst = [(1 << 62) - 1, 100, q[2]];
     let input: Vec<_> = q
         .iter()
         .flat_map(|&p| {
@@ -114,12 +112,14 @@ fn weighted_digits_reduce_between_groups() {
         .filter(|&x| (3..=511).step_by(2).all(|d| x % d != 0))
         .collect();
     // A common factor would have to divide the difference (at most 510).
-    assert_eq!(q.len(), 45);
     let input: Vec<_> = q.iter().map(|x| x - 1).collect();
     let m = (1_u64 << 62) - 2;
-    let product = q
-        .iter()
-        .fold(1_u128, |x, &p| x * u128::from(p) % u128::from(m));
+    let mut sum = Some(0_u128);
+    let product = q.iter().fold(1_u128, |x, &p| {
+        sum = sum.and_then(|s| s.checked_add(x * u128::from(p - 1)));
+        x * u128::from(p) % u128::from(m)
+    });
+    assert!(sum.is_none(), "test must exceed a single accumulator");
     assert_eq!(
         project(&q, &[m], 1, &input, false),
         [(product as u64 + m - 1) % m]
@@ -129,7 +129,7 @@ fn weighted_digits_reduce_between_groups() {
 
 #[test]
 fn projection_rejects_bad_context_and_sizes_before_output() {
-    let mods = [9, 15, 8, 7].map(|q| Modulus::new(q).unwrap());
+    let mods = [9, 15, 8, 7].map(m);
     let ring = |q| Ring::new(1, q).unwrap();
     let src = ring(&mods[3..]);
     let dst = ring(&mods[..2]);

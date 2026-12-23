@@ -193,10 +193,13 @@ impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
 }
 
 impl Modulus {
-    // Public setup only. Deterministic Miller–Rabin for the odd q ≥ 17
-    // admitted above. The first 12 prime bases suffice beyond 2⁶⁴:
-    // Sorenson & Webster, Theorem 1.1, https://arxiv.org/abs/1509.00864v1.
-    fn is_prime(&self) -> bool {
+    /// Deterministic Miller–Rabin for public field setup. The first twelve
+    /// prime bases suffice beyond 2⁶⁴ (Sorenson & Webster, Theorem 1.1,
+    /// <https://arxiv.org/abs/1509.00864v1>).
+    pub fn is_prime(&self) -> bool {
+        if self.q.is_multiple_of(2) {
+            return self.q == 2;
+        }
         let minus_one = self.q - 1;
         let s = minus_one.trailing_zeros();
         let d = minus_one >> s;

@@ -1,33 +1,29 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-//! Public Small share encryption (C3a and C3b). The caller authenticates the
-//! key and share, supplies fresh coins per row and owns all input buffers.
+//! Encrypt and decrypt a single share. The application authenticates the
+//! session, recipient key, routing and exact share. Use public inputs only.
 
-use crate::{Error, THRESHOLD, sharing::Sharing};
-use plico_math::rns::{BoundedProduct, Modulus, Ntt, PolyError, Ring, with_temporary_residues};
+use crate::{
+    Error, decode, decode_words, product_mod,
+    sharing::{Committee, Sharing},
+};
+use plico_math::rns::{
+    BoundedProduct, Coeff, Modulus, Ntt, Poly, PolyError, with_temporary_residues,
+};
 
-/// Ordered level-zero transport primes. The plaintext modulus is `THRESHOLD[0]`.
-pub const TRANSPORT: [u64; 2] = [18014398510661633, 18014398511382529];
-const T: u64 = THRESHOLD[0];
-const SCALE: u128 = TRANSPORT[0] as u128 * TRANSPORT[1] as u128 % T as u128;
-
-/// Original zero-based member IDs and threshold limb, including the slot
-/// for a noise row. A dealer keeps its own share locally.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Label {
+/// The dealer keeps its own share locally. A noise share also names its slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShareId {
     pub dealer: u8,
     pub recipient: u8,
     pub limb: u8,
     pub kind: Sharing,
 }
 
-/// One operation, in ascending powers of X. The two centered public key
-/// components each contain two transport limbs in modulus-major order.
-/// The message is one canonical threshold row. Supply one signed lift of
-/// each error (magnitude ≤ 20) for both limbs. The ternary `u` is borrowed
-/// directly by the product. All three coin arrays belong to this row only.
+/// Centered public key components in modulus-major order, a canonical
+/// share and fresh per-row coins. Use the same signed errors in every limb.
 pub struct Row<'a> {
-    pub label: Label,
+    pub id: ShareId,
     pub level: u8,
     pub key: [&'a [i64]; 2],
     pub message: &'a [u64],
@@ -36,10 +32,8 @@ pub struct Row<'a> {
     pub e1: &'a [i8],
 }
 
-/// Scoped output. Ciphertext residues and signed quotients use component,
-/// then transport limb, then ascending coefficient order. `k1` and `z`
-/// satisfy `k1 + t·z = (Q mod t)·message`, `0 ≤ k1 < t`, where `Q` is
-/// the product of the transport primes and `t` their plaintext modulus.
+/// Ciphertext and quotients in component, limb, coefficient order.
+/// `k1 + t·z = (Q mod t)·message`, where Q is the transport product.
 pub struct Evidence<'a> {
     pub ciphertext: &'a [u64],
     pub k1: &'a [u64],
@@ -48,42 +42,106 @@ pub struct Evidence<'a> {
 }
 
 impl Evidence<'_> {
-    /// `center(ct) = pk·u + e + term + q·r`, with `term = (−t)⁻¹·k1`
-    /// on component zero and zero on component one.
+    /// `center(ct) = pk·u + e + term + q·r`. Only component zero
+    /// carries the term `((−t)⁻¹ mod q)·k1`.
     pub fn quotients(&self) -> impl ExactSizeIterator<Item = i64> + DoubleEndedIterator {
         self.r.iter().copied().map(u64::cast_signed)
     }
 }
 
-impl Row<'_> {
-    fn check(&self, n: usize) -> Result<(), Error> {
-        let label = self.label;
-        if label.recipient >= 19 || label.dealer >= 19 || label.recipient == label.dealer {
-            return Err(Error::InvalidMembers);
-        }
-        let q = *THRESHOLD
-            .get(usize::from(label.limb))
-            .ok_or(Error::InvalidContext)?;
-        if self.level != 0
-            || self.key.iter().any(|pk| pk.len() != 2 * n)
-            || self.message.len() != n
-            || self.u.len() != n
-            || self.e0.len() != n
-            || self.e1.len() != n
+/// One full-level encryption basis for the shares of a committee.
+pub struct Transport<'a> {
+    committee: Committee<'a>,
+    ntt: Ntt<'a>,
+    product: BoundedProduct<'a>,
+    t: &'a Modulus,
+    scale: u64,
+    error_bound: u8,
+    words: usize,
+}
+
+impl<'a> Transport<'a> {
+    /// Each share modulus must fit in t. Every transport prime must exceed t.
+    /// The auxiliary pair must cover the exact centered key times ternary u.
+    pub fn new(
+        committee: Committee<'a>,
+        ntt: Ntt<'a>,
+        t: &'a Modulus,
+        aux: Ntt<'a>,
+        error_bound: u8,
+    ) -> Result<Self, Error> {
+        let ring = ntt.ring();
+        let n = ring.degree();
+        if committee.ring.degree() != n
+            || committee
+                .ring
+                .moduli()
+                .iter()
+                .any(|q| q.value() > t.value())
+            || ring.moduli().iter().any(|q| q.value() <= t.value())
+            || error_bound > i8::MAX as u8
         {
             return Err(Error::InvalidContext);
         }
-        let mut bad = self.message.iter().fold(false, |b, &x| b | (x >= q));
-        for &x in self.u {
-            bad |= x.unsigned_abs() > 1;
+        let max = ring.moduli().iter().map(Modulus::value).max().unwrap();
+        let product = BoundedProduct::new(ring, aux, max / 2, 1)?;
+        let size = ring.residue_count();
+        let words = (4 * size + 6 * n).max(size + n + decode_words(ring)?);
+        if words > isize::MAX as usize / 8 {
+            return Err(PolyError::CapacityExceeded.into());
         }
-        for &x in self.e0.iter().chain(self.e1) {
-            bad |= x.unsigned_abs() > 20;
+        Ok(Self {
+            committee,
+            ntt,
+            product,
+            t,
+            scale: product_mod(ring, t),
+            error_bound,
+            words,
+        })
+    }
+
+    /// Reuse this workspace for encryption or decryption. Both clear the
+    /// entire slice after capacity checks, including on error and unwinding.
+    pub fn scratch_words(&self) -> usize {
+        self.words
+    }
+
+    fn share_modulus(&self, id: ShareId) -> Result<u64, Error> {
+        if id.dealer == id.recipient
+            || usize::from(id.dealer.max(id.recipient)) >= self.committee.coordinates.len()
+        {
+            return Err(Error::InvalidMembers);
         }
-        for pk in self.key {
-            for (limb, m) in pk.chunks_exact(n).zip(TRANSPORT) {
+        self.committee
+            .ring
+            .moduli()
+            .get(usize::from(id.limb))
+            .map(Modulus::value)
+            .ok_or(Error::InvalidContext)
+    }
+
+    fn check(&self, row: &Row<'_>) -> Result<(), Error> {
+        let q = self.share_modulus(row.id)?;
+        let ring = self.ntt.ring();
+        let n = ring.degree();
+        if row.level != 0
+            || row.key.iter().any(|pk| pk.len() != ring.residue_count())
+            || [row.message.len(), row.u.len(), row.e0.len(), row.e1.len()] != [n; 4]
+        {
+            return Err(Error::InvalidContext);
+        }
+        let mut bad = row.message.iter().fold(false, |b, &x| b | (x >= q));
+        for &x in row.u {
+            bad |= x.unsigned_abs() > 1
+        }
+        for &x in row.e0.iter().chain(row.e1) {
+            bad |= x.unsigned_abs() > self.error_bound
+        }
+        for pk in row.key {
+            for (limb, m) in pk.chunks_exact(n).zip(ring.moduli()) {
                 for &x in limb {
-                    bad |= x.unsigned_abs() > m / 2;
+                    bad |= x.unsigned_abs() > m.value() / 2
                 }
             }
         }
@@ -93,69 +151,61 @@ impl Row<'_> {
         Ok(())
     }
 
-    /// Encrypt one public fixture. Require the exact ordered [`TRANSPORT`]
-    /// basis, degree ≤ 16384, a two-prime auxiliary transform and at least `14n`
-    /// scratch words. Reduced degrees are for arithmetic tests only.
-    ///
-    /// `authenticate` must check the complete label, recipient's frozen key
-    /// and labelled share root against the session's authenticated records.
-    /// `consume` sees all four products' results together. After the ring and
-    /// capacity checks, the entire scratch slice is cleared, including on error
-    /// and unwind. The caller clears inputs, conversions and any retained copies.
+    /// Authenticate the exact ID, key and message against frozen records.
+    /// Only a complete witness reaches `consume`. Callers clear inputs and copies.
     ///
     /// ```compile_fail
-    /// use plico_bfv::{Error, encryption::{Evidence, Row}};
-    /// use plico_math::rns::{Ntt, Ring};
-    /// fn escape<'a>(row: Row<'a>, ring: Ring<'a>, aux: Ntt<'a>, work: &'a mut [u64],
-    ///               check: fn(&Row<'_>) -> bool) -> Result<Evidence<'a>, Error> {
-    ///     row.encrypt(ring, aux, work, check, |_, evidence| Ok(evidence))
+    /// use plico_bfv::{Error,encryption::{Transport,Row,Evidence}};
+    /// fn escape<'a>(tx:&Transport<'_>, row:&Row<'_>, work:&'a mut [u64]) -> Result<Evidence<'a>,Error> {
+    ///     tx.encrypt(row,work,|_| true,Ok)
     /// }
     /// ```
     pub fn encrypt<R>(
-        self,
-        ring: Ring<'_>,
-        auxiliary: Ntt<'_>,
+        &self,
+        row: &Row<'_>,
         scratch: &mut [u64],
-        authenticate: impl FnOnce(&Self) -> bool,
-        consume: impl FnOnce(&Self, Evidence<'_>) -> Result<R, Error>,
+        authenticate: impl FnOnce(&Row<'_>) -> bool,
+        consume: impl FnOnce(Evidence<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let n = ring.degree();
-        if n > 16384 || !ring.moduli().iter().map(Modulus::value).eq(TRANSPORT) {
-            return Err(Error::InvalidContext);
-        }
-        if scratch.len() < 14 * n {
+        if scratch.len() < self.words {
             return Err(PolyError::WrongLength.into());
         }
+        let ring = self.ntt.ring();
+        let (n, size, t) = (ring.degree(), ring.residue_count(), self.t.value());
         with_temporary_residues(scratch, |buf| {
-            let product = BoundedProduct::new(ring, auxiliary, TRANSPORT[1] / 2, 1)?;
-            self.check(n)?;
-            if !authenticate(&self) {
+            self.check(row)?;
+            if !authenticate(row) {
                 return Err(Error::InvalidShare);
             }
             let (k1, buf) = buf.split_at_mut(n);
             let (z, buf) = buf.split_at_mut(n);
-            let (ciphertext, buf) = buf.split_at_mut(4 * n);
-            let (r, buf) = buf.split_at_mut(4 * n);
+            let (ciphertext, buf) = buf.split_at_mut(2 * size);
+            let (r, buf) = buf.split_at_mut(2 * size);
             let (right, work) = buf[..4 * n].split_at_mut(2 * n);
-            // SCALE,m < T < 2^53. The Euclidean carry z is below SCALE.
-            for (j, &m) in self.message.iter().enumerate() {
-                let scaled = SCALE * u128::from(m);
-                k1[j] = (scaled % u128::from(T)) as u64;
-                z[j] = (scaled / u128::from(T)) as u64;
+            for (j, &msg) in row.message.iter().enumerate() {
+                let scaled = u128::from(self.scale) * u128::from(msg);
+                k1[j] = (scaled % u128::from(t)) as u64;
+                z[j] = (scaled / u128::from(t)) as u64;
             }
-            product.with_factor(self.u, right, |factor| {
+            self.product.with_factor(row.u, right, |factor| {
                 for (i, q) in ring.moduli().iter().enumerate() {
                     let k0 = q
-                        .invert_public(q.value() - T)
+                        .invert_public(q.value() - t)
                         .ok_or(PolyError::InvalidBasis)?;
-                    for (leg, error, scale) in [(0, self.e0, k0), (1, self.e1, 0)] {
-                        let pk = &self.key[leg][i * n..][..n];
+                    for (leg, error, scale) in [(0, row.e0, k0), (1, row.e1, 0)] {
+                        let pk = &row.key[leg][i * n..][..n];
                         let mut j = 0;
                         factor.multiply(pk, work, |x| {
-                            let at = (2 * leg + i) * n + j;
-                            let term = i128::from(scale) * i128::from(k1[j]);
-                            let sum = x + i128::from(error[j]) + term;
-                            (ciphertext[at], r[at]) = reduce(q, sum)?;
+                            let at = leg * size + i * n + j;
+                            // |x| ≤ n·floor(q/2), n≤2^32, term < q·t < 2^124.
+                            // Thus |r| ≤ t+n/2+128, inside a signed word.
+                            let sum =
+                                x + i128::from(error[j]) + i128::from(scale) * i128::from(k1[j]);
+                            let (d, h) = q.centered_quotient(sum)?;
+                            ciphertext[at] = (d + i64::from(d < 0) * q.value() as i64) as u64;
+                            r[at] = i64::try_from(h)
+                                .map_err(|_| PolyError::BoundExceeded)?
+                                .cast_unsigned();
                             j += 1;
                             Ok(())
                         })?;
@@ -163,24 +213,57 @@ impl Row<'_> {
                 }
                 Ok(())
             })?;
-            consume(
-                &self,
-                Evidence {
-                    ciphertext,
-                    k1,
-                    z,
-                    r,
-                },
-            )
+            consume(Evidence {
+                ciphertext,
+                k1,
+                z,
+                r,
+            })
         })
     }
-}
 
-// |product| ≤ n·floor(q/2) < 2^68, |error| ≤ 20, term < q·T < 2^108.
-// Thus |r| ≤ T + n/2 + 1 < 2^54. Store the checked signed word in scratch.
-fn reduce(q: &Modulus, sum: i128) -> Result<(u64, u64), PolyError> {
-    let (d, r) = q.centered_quotient(sum)?;
-    let r = i64::try_from(r).map_err(|_| PolyError::BoundExceeded)?;
-    let canonical = d + i64::from(d < 0) * q.value() as i64;
-    Ok((canonical as u64, r.cast_unsigned()))
+    /// Supply authenticated ciphertext and recipient key. Decode c₀+c₁·s,
+    /// then verify the recovered share against the original deal before copying.
+    /// The caller clears the key, ciphertext and retained output.
+    pub fn decrypt(
+        &self,
+        id: ShareId,
+        ct: &[u64],
+        secret: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        out: &mut [u64],
+        scratch: &mut [u64],
+        verify: impl FnOnce(ShareId, &[u64]) -> bool,
+    ) -> Result<(), Error> {
+        if scratch.len() < self.words {
+            return Err(PolyError::WrongLength.into());
+        }
+        let ring = self.ntt.ring();
+        let size = ring.residue_count();
+        with_temporary_residues(scratch, |work| {
+            let q = self.share_modulus(id)?;
+            if ct.len() != 2 * size || secret.ring() != ring || out.len() != ring.degree() {
+                return Err(Error::InvalidContext);
+            }
+            let (a, b) = ct.split_at(size);
+            let a = ring.import_coeffs(a)?;
+            let (message, work) = work.split_at_mut(out.len());
+            let (phase, work) = work.split_at_mut(size);
+            phase.copy_from_slice(b);
+            work[..size].copy_from_slice(secret.residues());
+            let mut product = ring.import_coeffs_mut(phase)?.into_ntt(self.ntt)?;
+            product.try_mul_assign(
+                &ring
+                    .import_coeffs_mut(&mut work[..size])?
+                    .into_ntt(self.ntt)?,
+            )?;
+            let mut phase = product.into_coeffs();
+            phase.try_add_assign(&a)?;
+            decode(&phase, self.t, message, work)?;
+            if message.iter().any(|&v| v >= q) || !verify(id, message) {
+                return Err(Error::InvalidShare);
+            }
+            out.copy_from_slice(message);
+            Ok(())
+        })
+    }
 }

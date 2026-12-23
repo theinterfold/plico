@@ -5,21 +5,22 @@ use plico_math::rns::{
     Coeff, Modulus, Ntt, Poly, PolyError, Projection, Ring, with_temporary_residues,
 };
 
-/// Exact two-by-two BFV multiplication before relinearization. This fixture
-/// supports at most six primes per basis. Only Q appears in inputs and outputs.
-pub struct Tensor<'a> {
+/// Multiply two ciphertexts before relinearization. The three components
+/// are a₀b₀, a₀b₁+a₁b₀ and a₁b₁, each scaled by t/Q and rounded once.
+pub struct CiphertextProduct<'a> {
     q: Ntt<'a>,
     p: Ntt<'a>,
     t: u64,
-    inverse: [u64; 6],
+    inverse: &'a [u64],
+    extend: Projection<'a>,
+    project: Projection<'a>,
     scratch: usize,
 }
 
-// Public setup only. Six factors <2^62, t<2^62 and n<2^64 fit in 498 bits.
-// Most significant word first for the comparison.
-fn capacity(ring: Ring<'_>, factors: &[u64]) -> [u64; 8] {
-    let mut value = [0_u64; 8];
-    value[7] = 1;
+// One word per factor, most significant first. Borrow the table before setup.
+fn capacity(value: &mut [u64], ring: Ring<'_>, factors: &[u64]) {
+    value.fill(0);
+    *value.last_mut().unwrap() = 1;
     for f in ring
         .moduli()
         .iter()
@@ -32,7 +33,6 @@ fn capacity(ring: Ring<'_>, factors: &[u64]) -> [u64; 8] {
         }
         debug_assert_eq!(carry, 0);
     }
-    value
 }
 
 // Four forwards, four slot products, one sum and three inverses. The first
@@ -67,29 +67,53 @@ fn tensor_in(
     Ok(())
 }
 
-impl<'a> Tensor<'a> {
+impl<'a> CiphertextProduct<'a> {
+    /// Public table size, including a change of basis in each direction.
+    pub fn table_words(q: Ntt<'_>, p: Ntt<'_>) -> Result<usize, PolyError> {
+        let (q, p) = (q.ring(), p.ring());
+        let words =
+            Projection::table_words(q, p)? + Projection::table_words(p, q)? + p.moduli().len();
+        if words > isize::MAX as usize / 8 {
+            return Err(PolyError::CapacityExceeded);
+        }
+        Ok(words)
+    }
+
     /// Admit disjoint transforms of equal degree with `P > tnQ` and `gcd(t,Q)=1`.
-    pub fn new(q: Ntt<'a>, p: Ntt<'a>, t: &Modulus) -> Result<Self, PolyError> {
+    pub fn new(
+        q: Ntt<'a>,
+        p: Ntt<'a>,
+        t: &Modulus,
+        table: &'a mut [u64],
+    ) -> Result<Self, PolyError> {
         let (source, aux) = (q.ring(), p.ring());
         if source.degree() != aux.degree() {
             return Err(PolyError::RingMismatch);
         }
-        if source.moduli().len() > 6 || aux.moduli().len() > 6 {
-            return Err(PolyError::InvalidBasis);
+        if table.len() != Self::table_words(q, p)? {
+            return Err(PolyError::WrongLength);
         }
         inverse_product(source, t)?;
-        let mut inverse = [0; 6];
+        let limbs = source.moduli().len().max(aux.moduli().len());
+        // For k,d≥1 the two projection tables alone hold ≥2(max(k,d)+2) words.
+        let (a, b) = table.split_at_mut(limbs + 2);
+        let b = &mut b[..a.len()];
+        capacity(a, aux, &[]);
+        capacity(b, source, &[t.value(), source.degree() as u64]);
+        // M=(Q−1)/2, |X|≤2nM², so 2|round(tX/Q)|≤tn(Q−2+1/Q)+1 < tnQ.
+        if a <= b {
+            return Err(PolyError::InsufficientWindow);
+        }
+        let (inverse, table) = table.split_at_mut(aux.moduli().len());
         for (v, m) in inverse.iter_mut().zip(aux.moduli()) {
             *v = inverse_product(source, m)?;
         }
-        // M=(Q−1)/2, |X|≤2nM², so 2|round(tX/Q)|≤tn(Q−2+1/Q)+1 < tnQ.
-        if capacity(aux, &[]) <= capacity(source, &[t.value(), source.degree() as u64]) {
-            return Err(PolyError::InsufficientWindow);
-        }
+        let (up, down) = table.split_at_mut(Projection::table_words(source, aux)?);
         let scratch = source
             .residue_count()
             .max(aux.residue_count())
             .checked_mul(5)
+            .and_then(|s| s.checked_add(limbs))
             .filter(|&words| words <= isize::MAX as usize / 8)
             .ok_or(PolyError::CapacityExceeded)?;
         Ok(Self {
@@ -97,11 +121,13 @@ impl<'a> Tensor<'a> {
             p,
             t: t.value(),
             inverse,
+            extend: Projection::new(source, aux, up)?,
+            project: Projection::new(aux, source, down)?,
             scratch,
         })
     }
 
-    /// Five polynomials in the larger basis. Tables and retained outputs are separate.
+    /// Five polynomials and one digit per limb of the larger basis.
     pub fn scratch_words(&self) -> usize {
         self.scratch
     }
@@ -124,12 +150,8 @@ impl<'a> Tensor<'a> {
         if out.len() != 3 * q.residue_count() || scratch.len() < self.scratch {
             return Err(PolyError::WrongLength);
         }
-        // At most six limbs per basis: 6·7/2 + 6·7 = 63 public words.
-        let (mut up, mut down) = ([0; 63], [0; 63]);
-        let extend = Projection::new(q, p, &mut up[..Projection::table_words(q, p)?])?;
-        let return_to_q = Projection::new(p, q, &mut down[..Projection::table_words(p, q)?])?;
-        let mut digits = [0; 6];
         with_temporary_residues(scratch, |work| {
+            let (digits, work) = work.split_at_mut(q.moduli().len().max(p.moduli().len()));
             tensor_in(self.q, work, |i, dst| {
                 dst.copy_from_slice(inputs[i].residues());
                 Ok(())
@@ -146,7 +168,7 @@ impl<'a> Tensor<'a> {
                 }
             }
             tensor_in(self.p, work, |i, dst| {
-                extend.centered(inputs[i], dst, &mut digits)
+                self.extend.centered(inputs[i], dst, digits)
             })?;
             let (products, spare) = work.split_at_mut(3 * p.residue_count());
             let remainder = &mut spare[..p.residue_count()];
@@ -156,7 +178,8 @@ impl<'a> Tensor<'a> {
             {
                 // r=center_Q(tX). Compute h=(tX−r)/Q mod P. Both reduced
                 // products are below 2^125, including the biased difference.
-                extend.centered(&q.import_coeffs(dst)?, remainder, &mut digits)?;
+                self.extend
+                    .centered(&q.import_coeffs(dst)?, remainder, digits)?;
                 for (i, (xs, rs)) in product
                     .chunks_exact_mut(p.degree())
                     .zip(remainder.chunks_exact(p.degree()))
@@ -170,7 +193,8 @@ impl<'a> Tensor<'a> {
                             .into_u64();
                     }
                 }
-                return_to_q.centered(&p.import_coeffs(product)?, dst, &mut digits)?;
+                self.project
+                    .centered(&p.import_coeffs(product)?, dst, digits)?;
             }
             Ok(())
         })

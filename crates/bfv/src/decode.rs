@@ -3,6 +3,16 @@
 use crate::inverse_product;
 use plico_math::rns::{Coeff, Modulus, Poly, PolyError, Projection, Ring, with_temporary_residues};
 
+/// One scaled polynomial, one digit per limb and the projection table.
+pub fn decode_words(ring: Ring<'_>) -> Result<usize, PolyError> {
+    let k = ring.moduli().len();
+    (k + 1)
+        .checked_mul(k + 2)
+        .map(|twice| ring.residue_count() + k + twice / 2)
+        .filter(|&n| n <= isize::MAX as usize / 8)
+        .ok_or(PolyError::CapacityExceeded)
+}
+
 /// Decode every phase coefficient as `floor((tu + (Q−1)/2)/Q) mod t`.
 /// Requires odd, pairwise coprime source limbs and `gcd(t,Q)=1`.
 /// Supply `n` output words and `nk + k + (k+1)(k+2)/2` scratch words for `k` limbs.
@@ -15,11 +25,10 @@ pub fn decode(
     scratch: &mut [u64],
 ) -> Result<(), PolyError> {
     let ring = phase.ring();
-    let k = ring.moduli().len();
     let n = ring.degree();
     let dst = Ring::new(n, core::slice::from_ref(t))?;
     let words = Projection::table_words(ring, dst)?;
-    if out.len() != n || scratch.len() < ring.residue_count() + k + words {
+    if out.len() != n || scratch.len() < decode_words(ring)? {
         return Err(PolyError::WrongLength);
     }
     with_temporary_residues(scratch, |scratch| {

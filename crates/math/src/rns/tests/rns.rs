@@ -2,29 +2,22 @@
 
 use crate::rns::{ModularError::*, Modulus};
 
-// Each pair gives a modulus and the image of X in slot zero at n=16384.
-// Keep the arithmetic tests independent of the protocol crate.
-pub(super) const THRESHOLD: [(u64, u64); 6] = [
-    (4_503_599_637_200_897, 3_026_062_590_873_944),
-    (4_503_599_635_628_033, 2_970_766_075_829_508),
-    (4_503_599_634_644_993, 2_756_347_022_816_665),
-    (4_503_599_634_579_457, 4_426_111_538_498_088),
-    (4_503_599_633_989_633, 2_868_419_873_825_081),
-    (4_503_599_632_613_377, 48_836_000_708_790),
-];
-pub(super) const TRANSPORT: [(u64, u64); 2] = [
-    (18_014_398_510_661_633, 16_914_711_519_538_200),
-    (18_014_398_511_382_529, 2_212_550_988_622_070),
-];
-// Largest primes ≡ 1 mod 32768 below 2⁶⁰.
-pub(super) const AUXILIARY: [(u64, u64); 6] = [
-    (1_152_921_504_606_748_673, 678_811_270_598_863_908),
-    (1_152_921_504_606_683_137, 707_348_609_015_414_710),
-    (1_152_921_504_606_584_833, 729_819_501_508_738_048),
-    (1_152_921_504_605_962_241, 867_843_224_812_317_591),
-    (1_152_921_504_604_979_201, 1_093_853_472_590_820_492),
-    (1_152_921_504_600_260_609, 947_855_293_421_402_106),
-];
+#[test]
+fn prime_fields_include_small_primes_and_exclude_pseudoprimes() {
+    // The transform used to establish q≥17 and odd before this check. Sharing
+    // also needs a field when no transform is present.
+    for q in 2..512 {
+        assert_eq!(
+            Modulus::new(q).unwrap().is_prime(),
+            (2..q).all(|d| q % d != 0)
+        );
+    }
+    assert!(!Modulus::new(341550071728321).unwrap().is_prime());
+}
+
+pub(super) fn modulus(q: u64) -> Modulus {
+    Modulus::new(q).unwrap()
+}
 
 fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
     let modulus = Modulus::new(q).unwrap();
@@ -41,7 +34,9 @@ fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
             assert_eq!(x.try_sub(&y).unwrap().into_u64(), remainder(a - b));
             let k = i128::from(modulus.estimate_product_quotient(x.value, y.value));
             assert!((0..2 * q).contains(&(a * b - k * q)), "a={a}, b={b}, q={q}");
-            assert_eq!(x.try_mul(&y).unwrap().into_u64(), remainder(a * b));
+            let expected = remainder(a * b);
+            assert_eq!(x.try_mul(&y).unwrap().into_u64(), expected);
+            assert_eq!(modulus.reduce((a * b) as u128).into_u64(), expected);
         }
     }
 }
@@ -145,30 +140,6 @@ fn generalized_shoup_can_underestimate_the_quotient_by_one() {
 }
 
 #[test]
-fn squaring_minus_one_gives_one_even_for_wide_products() {
-    for q in [17, THRESHOLD[0].0, (1 << 62) - 1] {
-        let modulus = Modulus::new(q).unwrap();
-        let x = modulus.import(q - 1).unwrap();
-        let square = u128::from(q - 1) * u128::from(q - 1);
-        assert_eq!(modulus.reduce(square).into_u64(), 1);
-        assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
-    }
-}
-
-#[test]
-fn reduction_of_word_products_matches_integer_arithmetic() {
-    for q in 2..=64 {
-        let modulus = Modulus::new(q).unwrap();
-        for a in 0..q {
-            for b in 0..q {
-                let product = a * b;
-                assert_eq!(modulus.reduce(u128::from(product)).into_u64(), product % q);
-            }
-        }
-    }
-}
-
-#[test]
 fn every_pair_of_small_residues_matches_integer_arithmetic() {
     for q in 2..=64 {
         check_arithmetic(q, 0..q);
@@ -177,9 +148,13 @@ fn every_pair_of_small_residues_matches_integer_arithmetic() {
 }
 
 #[test]
-fn profile_and_near_limit_moduli_match_integer_arithmetic() {
-    let profile = THRESHOLD.into_iter().chain(TRANSPORT).map(|(q, _)| q);
-    for q in profile.chain([65_537, 1 << 61, (1 << 62) - 2, (1 << 62) - 1]) {
+fn word_boundaries_match_integer_arithmetic() {
+    // Include (q−1)² at every width: for q>2³² keeping only the low word
+    // before reduction can change the expected remainder of one.
+    for q in (7..62)
+        .flat_map(|b| [(1 << b) - 1, 1 << b, (1 << b) + 1])
+        .chain([(1 << 62) - 2, (1 << 62) - 1])
+    {
         check_arithmetic(q, [0, 1, 2, q / 2, q / 2 + 1, q - 2, q - 1]);
         check_reduction(q);
     }
@@ -187,7 +162,7 @@ fn profile_and_near_limit_moduli_match_integer_arithmetic() {
 
 #[test]
 fn lazy_products_allow_one_unreduced_operand() {
-    for q in (2..=64).chain([THRESHOLD[0].0, (1 << 62) - 1]) {
+    for q in (2..=64).chain([1 << 53, (1 << 62) - 1]) {
         let modulus = Modulus::new(q).unwrap();
         for a in [q, q + 1, q + q / 2, 2 * q - 2, 2 * q - 1] {
             for b in [0, 1, q / 2, q - 2, q - 1] {
