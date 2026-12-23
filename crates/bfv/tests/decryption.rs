@@ -178,8 +178,9 @@ fn v1_opening_checks_records_and_clears_on_cancelled_hash() {
     c1[8] = 95;
     let [key, c1] = [&key, &c1].map(|row| ring.import_coeffs(row).unwrap());
     let ct = [&key, &c1];
-    let digest = v1::aggregate(&key).unwrap();
-    let target = v1::ciphertext(v1::Basis::Threshold, ct).unwrap();
+    let v1 = v1::Commitments::default();
+    let digest = v1.aggregate(&key).unwrap();
+    let target = v1.ciphertext(v1::Basis::Threshold, ct).unwrap();
     // Equal key and noise values have equal digests. The application must
     // match the role and reserved slot even when all digest bytes match.
     let records = [(Sharing::Key, digest), (Sharing::Noise(SLOT.index), digest)];
@@ -208,13 +209,13 @@ fn v1_opening_checks_records_and_clears_on_cancelled_hash() {
                     t == expected
                         && supplied
                             == [
-                                (Sharing::Key, v1::aggregate(&key).unwrap()),
-                                (Sharing::Noise(slot.index), v1::aggregate(e).unwrap()),
+                                (Sharing::Key, v1.aggregate(&key).unwrap()),
+                                (Sharing::Noise(slot.index), v1.aggregate(e).unwrap()),
                             ]
                 },
                 |w| {
                     // Simulate cancellation after the first limb has been absorbed.
-                    v1::decryption_share(
+                    v1.decryption_share(
                         ring,
                         3,
                         w.prefix().inspect(|row| {

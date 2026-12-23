@@ -1,22 +1,38 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Adapted from Interfold 08b4dab, crates/safe and crates/zk/witness/src/packing.rs.
 
-use super::permutation::permute;
 use crate::Error;
 use ark_bn254::Fr;
 use ark_ff::{AdditiveGroup, BigInt, PrimeField};
+use fast_poseidon2::{ct::Poseidon2Ct, instances::bn254::ct::t4};
 use sha3::{Digest, Keccak256};
 use zeroize::Zeroizing;
 
+type Permutation = Poseidon2Ct<Fr, 4, 8, 56, 5>;
+
+/// Reusable public parameters for V1 commitments. Construct once with
+/// `Commitments::default()`. Setup uses temporary heap storage to decode
+/// the 92 field constants. Each commitment has its own stack-only state.
+pub struct Commitments {
+    permutation: Permutation,
+}
+
+impl Default for Commitments {
+    fn default() -> Self {
+        Self { permutation: t4() }
+    }
+}
+
 /// One ABSORB of a declared length, then SQUEEZE(1).
-pub(super) struct Sponge {
+pub(super) struct Sponge<'a> {
+    permutation: &'a Permutation,
     state: Zeroizing<[Fr; 4]>,
     position: usize,
     remaining: usize,
 }
 
-impl Sponge {
-    pub fn new(domain: &[u8], len: usize) -> Result<Self, Error> {
+impl Commitments {
+    pub(super) fn sponge(&self, domain: &[u8], len: usize) -> Result<Sponge<'_>, Error> {
         if !(1..1 << 31).contains(&len) || domain.len() > 64 {
             return Err(Error::InvalidContext);
         }
@@ -27,18 +43,21 @@ impl Sponge {
         bytes[8..8 + domain.len()].copy_from_slice(domain);
         let digest = Keccak256::digest(bytes);
         let tag = u128::from_be_bytes(digest[..16].try_into().unwrap());
-        Ok(Self {
+        Ok(Sponge {
+            permutation: &self.permutation,
             state: Zeroizing::new([Fr::from(tag), Fr::ZERO, Fr::ZERO, Fr::ZERO]),
             position: 1,
             remaining: len,
         })
     }
+}
 
+impl Sponge<'_> {
     pub fn push(&mut self, value: Fr) -> Result<(), Error> {
         let value = Zeroizing::new(value);
         self.remaining = self.remaining.checked_sub(1).ok_or(Error::InvalidContext)?;
         if self.position == 4 {
-            permute(&mut self.state);
+            self.permutation.permute(&mut self.state);
             self.position = 1;
         }
         self.state[self.position] += *value;
@@ -50,7 +69,7 @@ impl Sponge {
         if self.remaining != 0 {
             return Err(Error::InvalidContext);
         }
-        permute(&mut self.state);
+        self.permutation.permute(&mut self.state);
         Ok(self.state[1])
     }
 }
@@ -86,7 +105,7 @@ impl Packing {
 
     pub fn absorb(
         self,
-        sponge: &mut Sponge,
+        sponge: &mut Sponge<'_>,
         mut row: impl ExactSizeIterator<Item = i128>,
     ) -> Result<(), Error> {
         // Start a new group at every limb or chunk. The final group's

@@ -245,6 +245,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-poseidon2"
+version = "0.1.0"
+source = "git+https://github.com/TypiCal25/fast-poseidon2?rev=01c62c346616e5eb3be6f9b74e1e5eea223c20be#01c62c346616e5eb3be6f9b74e1e5eea223c20be"
+dependencies = [
+ "ark-bn254",
+ "ark-ff",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -339,6 +348,7 @@ version = "0.1.0"
 dependencies = [
  "ark-bn254",
  "ark-ff",
+ "fast-poseidon2",
  "plico-math",
  "sha3",
  "zeroize",

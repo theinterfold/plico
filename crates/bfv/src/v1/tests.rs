@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use super::{Fr, Packing, Sponge, permute};
+use super::{Commitments, Fr, Packing, Sponge};
 use ark_ff::{AdditiveGroup, MontFp};
 
 #[test]
 fn permutation_and_rate_boundaries() {
+    let v1 = Commitments::default();
     // TACEO t4 (4d3e9b4). Checking every word catches a misplaced capacity
     // word even when a caller reads only the first output.
     let mut state = [0, 1, 2, 3].map(Fr::from);
-    permute(&mut state);
+    v1.permutation.permute(&mut state);
     assert_eq!(
         state,
         [
@@ -43,7 +44,7 @@ fn permutation_and_rate_boundaries() {
         MontFp!("13785417763165043743683917628106709754173552380968210676695673264685945914193"),
     ];
     for (n, expected) in (1..).zip(answers) {
-        let mut sponge = Sponge::new(b"PK", n).unwrap();
+        let mut sponge = v1.sponge(b"PK", n).unwrap();
         for i in 1..=n {
             sponge.push(Fr::from(i as u64)).unwrap();
         }
@@ -53,16 +54,17 @@ fn permutation_and_rate_boundaries() {
 
 #[test]
 fn declared_lengths_and_digit_limits() {
+    let v1 = Commitments::default();
     // The top bit encodes ABSORB. Truncating a length would reuse a tag.
-    assert!(Sponge::new(b"PK", 0).is_err());
-    assert!(Sponge::new(b"PK", 1 << 31).is_err());
-    assert!(Sponge::new(b"PK", (1 << 31) - 1).is_ok());
-    assert!(Sponge::new(&[1; 65], 1).is_err());
-    let mut sponge = Sponge::new(&[1; 64], 1).unwrap();
+    assert!(v1.sponge(b"PK", 0).is_err());
+    assert!(v1.sponge(b"PK", 1 << 31).is_err());
+    assert!(v1.sponge(b"PK", (1 << 31) - 1).is_ok());
+    assert!(v1.sponge(&[1; 65], 1).is_err());
+    let mut sponge = v1.sponge(&[1; 64], 1).unwrap();
     sponge.push(Fr::ZERO).unwrap();
     assert!(sponge.push(Fr::ZERO).is_err());
-    assert!(Sponge::new(b"PK", 1).unwrap().finish().is_err());
-    assert!(core::mem::needs_drop::<Sponge>());
+    assert!(v1.sponge(b"PK", 1).unwrap().finish().is_err());
+    assert!(core::mem::needs_drop::<Sponge<'_>>());
 
     // A digit outside [0, 2^60) would borrow from or carry into its neighbor.
     let p = Packing::new(53);
@@ -73,7 +75,7 @@ fn declared_lengths_and_digit_limits() {
     assert!(p.digit(-offset - 1).is_err());
     assert!(p.digit(end).is_err());
     // The widest supported inputs need a second word even to encode zero.
-    let mut s = Sponge::new(b"PK", 1).unwrap();
+    let mut s = v1.sponge(b"PK", 1).unwrap();
     Packing::new(62).absorb(&mut s, [0].into_iter()).unwrap();
     let radix = Fr::from(1u128 << 68);
     assert_eq!(
@@ -84,9 +86,10 @@ fn declared_lengths_and_digit_limits() {
 
 #[test]
 fn labelled_leaf_and_partial_native_prefix() {
+    let v1 = Commitments::default();
     // [0,1] becomes [1,0] inside leaf 0. The final two digits are both
     // 2^56. The header plus one carrier gives IO words 0x80000008, 1.
-    let mut leaf = Sponge::new(b"SHARE_COMPUTATION_CHUNK", 8).unwrap();
+    let mut leaf = v1.sponge(b"SHARE_COMPUTATION_CHUNK", 8).unwrap();
     assert_eq!(
         leaf.state[0],
         Fr::from(0xdb2538ccd620451f9eb91fd6c557195b_u128)
@@ -126,7 +129,7 @@ fn labelled_leaf_and_partial_native_prefix() {
 
     // One ascending carrier per limb, including a zero coefficient at the
     // end of each. These are the V1 state immediately before squeezing.
-    let mut prefix = Sponge::new(b"THRESHOLD_DECRYPTION_SHARE", 2).unwrap();
+    let mut prefix = v1.sponge(b"THRESHOLD_DECRYPTION_SHARE", 2).unwrap();
     let q = 9007199254740881;
     for row in [[q - 7, q - 6, q - 5], [1, 2, 3]] {
         p.absorb(&mut prefix, row.into_iter()).unwrap();
@@ -144,7 +147,7 @@ fn labelled_leaf_and_partial_native_prefix() {
         MontFp!("110427941548649022227232605966439321986494201208318683872434874587545600")
     );
     assert_eq!(prefix.state[3], Fr::ZERO);
-    let mut wrong = Sponge::new(b"AGGREGATED_SHARES", 2).unwrap();
+    let mut wrong = v1.sponge(b"AGGREGATED_SHARES", 2).unwrap();
     for i in [1, 2] {
         wrong.push(prefix.state[i]).unwrap();
     }

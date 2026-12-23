@@ -10,7 +10,8 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
   signed values, deals and transports shares, prepares partial decryptions
   and interpolates a selected quorum. The optional [`v1` feature](crates/bfv/src/v1)
   computes SAFE commitments to transport keys, share rows, aggregates,
-  ciphertexts and partial decryption prefixes.
+  ciphertexts and partial decryption prefixes. Construct `v1::Commitments::default()`
+  once and reuse it. Only setup needs an allocator.
 
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of
@@ -45,4 +46,3 @@ before use.
 ## License
 
 [GNU Lesser General Public License, version 3 only](LICENSE.md) (`LGPL-3.0-only`).
-The V1 permutation and constants retain their [MIT notice](crates/bfv/src/v1/LICENSE-MIT).

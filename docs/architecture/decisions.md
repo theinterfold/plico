@@ -25,7 +25,7 @@ authenticated records, proof adapters and persistence.
 | D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 | D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
-| D20 | Keep [V1 SAFE](#d20-v1-safe) optional and private to BFV except for the commitment functions. | Stream carriers into a fixed state. Arithmetic callers need no field or hash dependencies. |
+| D20 | Keep [V1 SAFE](#d20-v1-safe) optional in BFV. | Share public permutation parameters across commitments. Arithmetic callers need no field or hash dependencies. |
 
 ### D9: one reciprocal per modulus
 
@@ -68,14 +68,16 @@ The [V1 bindings](../../crates/bfv/src/v1) adapt the [witness](https://github.co
 and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
 `sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
 arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
-normal and build graph grows from two external packages to 48 on Apple ARM
-and 46 on browser WASM. The default graph stays unchanged.
+normal and build graph grows from two external packages to 49 on Apple ARM
+and 47 on browser WASM. The default graph stays unchanged.
 
-The [TACEO 0.2.1 source](https://github.com/TaceoLabs/eddsa-babyjubjub/tree/4d3e9b43643f5821d1d5a73aebcdd5d697bfa84a/poseidon2/src)
-supplies only the width-four permutation and constants. Specializing `perm.rs`
-and `bn254/t4.rs` avoids the package's `std` and `getrandom` dependencies.
-On upgrades, review both files and the [MIT notice](../../crates/bfv/src/v1/LICENSE-MIT)
-under [#4](https://github.com/theinterfold/plico/issues/4). Compare every
-constant, all four output words and the [commitment vectors](../../crates/bfv/tests/v1.rs).
+[fast-poseidon2](https://github.com/TypiCal25/fast-poseidon2/tree/01c62c346616e5eb3be6f9b74e1e5eea223c20be)
+supplies the BN254 width-four permutation and constants with `std` disabled.
+The [TACEO reference](https://github.com/TaceoLabs/eddsa-babyjubjub/blob/4d3e9b43643f5821d1d5a73aebcdd5d697bfa84a/poseidon2/Cargo.toml)
+requires `getrandom` even with defaults off. `Commitments` decodes the public
+table once using temporary allocations, then borrows its 2,944 bytes for each
+hash. On upgrades review the pin and [upstream notice](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/NOTICE)
+under [#4](https://github.com/theinterfold/plico/issues/4). Recheck the 92 constants,
+all four output words and the [commitment vectors](../../crates/bfv/tests/v1.rs).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

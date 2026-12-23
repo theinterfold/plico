@@ -12,15 +12,14 @@
 //! leaf, with `2^56` added to **each** slot, including padding. A decryption
 //! prefix keeps ascending order and leaves the remaining coefficients unbound.
 
-mod constants;
-mod permutation;
 mod safe;
 
 use crate::{Error, encryption::check_key, sharing::Committee};
 use ark_bn254::Fr;
 use ark_ff::PrimeField;
 use plico_math::rns::{Coeff, Poly, Ring};
-use safe::{Packing, Sponge};
+pub use safe::Commitments;
+use safe::Packing;
 
 /// Select the packing rule for the authorized ciphertext context.
 #[derive(Clone, Copy)]
@@ -54,133 +53,140 @@ fn encode(x: Fr) -> [u8; 32] {
     bytes
 }
 
-/// Commit the same centered key accepted by [`crate::encryption::Row`].
-/// Component zero precedes component one, with all limbs in ring order.
-pub fn transport_key(ring: Ring<'_>, key: [&[i64]; 2]) -> Result<[u8; 32], Error> {
-    let packing = Basis::Transport.packing(ring)?;
-    check_key(ring, key)?;
-    let n = ring.degree();
-    let mut sponge = Sponge::new(b"PK", 2 * ring.moduli().len() * packing.count(n))?;
-    for component in key {
-        for row in component.chunks_exact(n) {
-            packing.absorb(&mut sponge, row.iter().rev().copied().map(i128::from))?;
+impl Commitments {
+    /// Commit the same centered key accepted by [`crate::encryption::Row`].
+    /// Component zero precedes component one, with all limbs in ring order.
+    pub fn transport_key(&self, ring: Ring<'_>, key: [&[i64]; 2]) -> Result<[u8; 32], Error> {
+        let packing = Basis::Transport.packing(ring)?;
+        check_key(ring, key)?;
+        let n = ring.degree();
+        let mut sponge = self.sponge(b"PK", 2 * ring.moduli().len() * packing.count(n))?;
+        for component in key {
+            for row in component.chunks_exact(n) {
+                packing.absorb(&mut sponge, row.iter().rev().copied().map(i128::from))?;
+            }
         }
+        sponge.finish().map(encode)
     }
-    sponge.finish().map(encode)
-}
 
-/// Bind one native share row to its recipient, threshold limb and chunk layout.
-/// The dealer and the key or noise role are absent from this transcript.
-pub fn share_root(
-    committee: Committee<'_>,
-    recipient: u8,
-    limb: u8,
-    message: &[u64],
-    chunk: usize,
-) -> Result<[u8; 32], Error> {
-    const DOMAIN: &[u8] = b"SHARE_COMPUTATION_CHUNK";
-    let ring = committee.ring;
-    let n = ring.degree();
-    let q = ring
-        .moduli()
-        .get(usize::from(limb))
-        .ok_or(Error::InvalidContext)?;
-    if usize::from(recipient) >= committee.coordinates.len()
-        || chunk == 0
-        || !n.is_multiple_of(chunk)
-        || message.len() != n
-        || message.iter().fold(false, |bad, &v| bad | (v >= q.value()))
-    {
-        return Err(Error::InvalidShare);
-    }
-    let packing = Basis::Threshold.packing(ring)?;
-    let (id, l, degree, size) = (
-        u64::from(recipient),
-        u64::from(limb),
-        n as u64,
-        chunk as u64,
-    );
-    let mut parent = Sponge::new(DOMAIN, 6 + n / chunk)?;
-    for v in [1, 2, id, l, degree, size] {
-        parent.push(Fr::from(v))?;
-    }
-    // V1 counts chunks from the end of the reversed polynomial. Visit
-    // native chunks in order and reverse only the coefficients within each.
-    for (i, row) in message.chunks_exact(chunk).enumerate() {
-        let mut leaf = Sponge::new(DOMAIN, 7 + packing.count(chunk))?;
-        for v in [0, 2, id, l, i as u64, degree, size] {
-            leaf.push(Fr::from(v))?;
-        }
-        packing.absorb(&mut leaf, row.iter().rev().copied().map(i128::from))?;
-        parent.push(leaf.finish()?)?;
-    }
-    parent.finish().map(encode)
-}
-
-fn centered(
-    domain: &[u8],
-    packing: Packing,
-    poly: &Poly<'_, Coeff, impl AsRef<[u64]>>,
-) -> Result<Fr, Error> {
-    let ring = poly.ring();
-    let limbs = ring.moduli().len();
-    let mut sponge = Sponge::new(domain, limbs * packing.count(ring.degree()))?;
-    for i in 0..limbs {
-        packing.absorb(&mut sponge, poly.centered_limb(i)?.rev().map(i128::from))?;
-    }
-    sponge.finish()
-}
-
-/// The aggregate key and noise share use the same domain. Their authenticated
-/// records must distinguish these roles even when the digests are equal.
-pub fn aggregate(share: &Poly<'_, Coeff, impl AsRef<[u64]>>) -> Result<[u8; 32], Error> {
-    let packing = Basis::Threshold.packing(share.ring())?;
-    centered(b"AGGREGATED_SHARES", packing, share).map(encode)
-}
-
-/// Commit each ciphertext component separately, then their ordered pair.
-pub fn ciphertext(
-    basis: Basis,
-    ct: [&Poly<'_, Coeff, impl AsRef<[u64]>>; 2],
-) -> Result<[u8; 32], Error> {
-    const DOMAIN: &[u8] = b"CIPHERTEXT";
-    if ct[0].ring() != ct[1].ring() {
-        return Err(Error::InvalidContext);
-    }
-    let packing = basis.packing(ct[0].ring())?;
-    let mut parent = Sponge::new(DOMAIN, 2)?;
-    for component in ct {
-        parent.push(centered(DOMAIN, packing, component)?)?;
-    }
-    parent.finish().map(encode)
-}
-
-/// Commit exactly `width` native low coefficients in every limb, as supplied
-/// by [`crate::decryption::Evidence::prefix`] or received for recovery.
-/// Authenticate the width separately: trailing zeros can coincide with padding.
-pub fn decryption_share<'a>(
-    ring: Ring<'_>,
-    width: usize,
-    prefix: impl IntoIterator<Item = &'a [u64]>,
-) -> Result<[u8; 32], Error> {
-    if width == 0 || width > ring.degree() {
-        return Err(Error::InvalidContext);
-    }
-    let packing = Basis::Threshold.packing(ring)?;
-    let mut sponge = Sponge::new(
-        b"THRESHOLD_DECRYPTION_SHARE",
-        ring.moduli().len() * packing.count(width),
-    )?;
-    let mut rows = prefix.into_iter();
-    for q in ring.moduli() {
-        let row = rows.next().ok_or(Error::InvalidShare)?;
-        if row.len() != width || row.iter().fold(false, |bad, &v| bad | (v >= q.value())) {
+    /// Bind one native share row to its recipient, threshold limb and chunk layout.
+    /// The dealer and the key or noise role are absent from this transcript.
+    pub fn share_root(
+        &self,
+        committee: Committee<'_>,
+        recipient: u8,
+        limb: u8,
+        message: &[u64],
+        chunk: usize,
+    ) -> Result<[u8; 32], Error> {
+        const DOMAIN: &[u8] = b"SHARE_COMPUTATION_CHUNK";
+        let ring = committee.ring;
+        let n = ring.degree();
+        let q = ring
+            .moduli()
+            .get(usize::from(limb))
+            .ok_or(Error::InvalidContext)?;
+        if usize::from(recipient) >= committee.coordinates.len()
+            || chunk == 0
+            || !n.is_multiple_of(chunk)
+            || message.len() != n
+            || message.iter().fold(false, |bad, &v| bad | (v >= q.value()))
+        {
             return Err(Error::InvalidShare);
         }
-        packing.absorb(&mut sponge, row.iter().copied().map(i128::from))?;
+        let packing = Basis::Threshold.packing(ring)?;
+        let (id, l, degree, size) = (
+            u64::from(recipient),
+            u64::from(limb),
+            n as u64,
+            chunk as u64,
+        );
+        let mut parent = self.sponge(DOMAIN, 6 + n / chunk)?;
+        for v in [1, 2, id, l, degree, size] {
+            parent.push(Fr::from(v))?;
+        }
+        // V1 counts chunks from the end of the reversed polynomial. Visit
+        // native chunks in order and reverse only the coefficients within each.
+        for (i, row) in message.chunks_exact(chunk).enumerate() {
+            let mut leaf = self.sponge(DOMAIN, 7 + packing.count(chunk))?;
+            for v in [0, 2, id, l, i as u64, degree, size] {
+                leaf.push(Fr::from(v))?;
+            }
+            packing.absorb(&mut leaf, row.iter().rev().copied().map(i128::from))?;
+            parent.push(leaf.finish()?)?;
+        }
+        parent.finish().map(encode)
     }
-    if rows.next().is_some() {
-        return Err(Error::InvalidShare);
+
+    fn centered(
+        &self,
+        domain: &[u8],
+        packing: Packing,
+        poly: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+    ) -> Result<Fr, Error> {
+        let ring = poly.ring();
+        let limbs = ring.moduli().len();
+        let mut sponge = self.sponge(domain, limbs * packing.count(ring.degree()))?;
+        for i in 0..limbs {
+            packing.absorb(&mut sponge, poly.centered_limb(i)?.rev().map(i128::from))?;
+        }
+        sponge.finish()
     }
-    sponge.finish().map(encode)
+
+    /// The aggregate key and noise share use the same domain. Their authenticated
+    /// records must distinguish these roles even when the digests are equal.
+    pub fn aggregate(&self, share: &Poly<'_, Coeff, impl AsRef<[u64]>>) -> Result<[u8; 32], Error> {
+        let packing = Basis::Threshold.packing(share.ring())?;
+        self.centered(b"AGGREGATED_SHARES", packing, share)
+            .map(encode)
+    }
+
+    /// Commit each ciphertext component separately, then their ordered pair.
+    pub fn ciphertext(
+        &self,
+        basis: Basis,
+        ct: [&Poly<'_, Coeff, impl AsRef<[u64]>>; 2],
+    ) -> Result<[u8; 32], Error> {
+        const DOMAIN: &[u8] = b"CIPHERTEXT";
+        if ct[0].ring() != ct[1].ring() {
+            return Err(Error::InvalidContext);
+        }
+        let packing = basis.packing(ct[0].ring())?;
+        let mut parent = self.sponge(DOMAIN, 2)?;
+        for component in ct {
+            parent.push(self.centered(DOMAIN, packing, component)?)?;
+        }
+        parent.finish().map(encode)
+    }
+
+    /// Commit exactly `width` native low coefficients in every limb, as supplied
+    /// by [`crate::decryption::Evidence::prefix`] or received for recovery.
+    /// Authenticate the width separately: trailing zeros can coincide with padding.
+    pub fn decryption_share<'a>(
+        &self,
+        ring: Ring<'_>,
+        width: usize,
+        prefix: impl IntoIterator<Item = &'a [u64]>,
+    ) -> Result<[u8; 32], Error> {
+        if width == 0 || width > ring.degree() {
+            return Err(Error::InvalidContext);
+        }
+        let packing = Basis::Threshold.packing(ring)?;
+        let mut sponge = self.sponge(
+            b"THRESHOLD_DECRYPTION_SHARE",
+            ring.moduli().len() * packing.count(width),
+        )?;
+        let mut rows = prefix.into_iter();
+        for q in ring.moduli() {
+            let row = rows.next().ok_or(Error::InvalidShare)?;
+            if row.len() != width || row.iter().fold(false, |bad, &v| bad | (v >= q.value())) {
+                return Err(Error::InvalidShare);
+            }
+            packing.absorb(&mut sponge, row.iter().copied().map(i128::from))?;
+        }
+        if rows.next().is_some() {
+            return Err(Error::InvalidShare);
+        }
+        sponge.finish().map(encode)
+    }
 }
