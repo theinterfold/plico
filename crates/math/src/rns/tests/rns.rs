@@ -15,7 +15,7 @@ fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
             let a = i128::from(a);
             assert_eq!(x.try_add(&y).unwrap().into_u64(), remainder(a + b));
             assert_eq!(x.try_sub(&y).unwrap().into_u64(), remainder(a - b));
-            let k = i128::from(x.estimate_product_quotient(&y));
+            let k = i128::from(modulus.estimate_product_quotient(x.value, y.value));
             assert!((0..2 * q).contains(&(a * b - k * q)), "a={a}, b={b}, q={q}");
             assert_eq!(x.try_mul(&y).unwrap().into_u64(), remainder(a * b));
         }
@@ -108,7 +108,7 @@ fn generalized_shoup_can_underestimate_the_quotient_by_one() {
     let modulus = Modulus::new(6).unwrap();
     let a = modulus.import(4).unwrap();
     let b = modulus.import(3).unwrap();
-    assert_eq!(a.estimate_product_quotient(&b), 1);
+    assert_eq!(modulus.estimate_product_quotient(4, 3), 1);
     assert_eq!(a.try_mul(&b).unwrap().into_u64(), 0);
 
     // W = 2⁶⁴ = 4(q+1), so μ = 4W + 16 and floor((q−1)μ/W) = W−5.
@@ -116,7 +116,7 @@ fn generalized_shoup_can_underestimate_the_quotient_by_one() {
     let q = (1_u64 << 62) - 1;
     let modulus = Modulus::new(q).unwrap();
     let x = modulus.import(q - 1).unwrap();
-    assert_eq!(x.estimate_product_quotient(&x), q - 3);
+    assert_eq!(modulus.estimate_product_quotient(q - 1, q - 1), q - 3);
     assert_eq!(x.try_mul(&x).unwrap().into_u64(), 1);
 }
 
@@ -170,5 +170,22 @@ fn profile_and_near_limit_moduli_match_integer_arithmetic() {
     ] {
         check_arithmetic(q, [0, 1, 2, q / 2, q / 2 + 1, q - 2, q - 1]);
         check_reduction(q);
+    }
+}
+
+#[test]
+fn lazy_products_allow_one_unreduced_operand() {
+    for q in (2..=64).chain([4_503_599_637_200_897, (1 << 62) - 1]) {
+        let modulus = Modulus::new(q).unwrap();
+        for a in [q, q + 1, q + q / 2, 2 * q - 2, 2 * q - 1] {
+            for b in [0, 1, q / 2, q - 2, q - 1] {
+                let product = u128::from(a) * u128::from(b);
+                let k = modulus.estimate_product_quotient(a, b);
+                let lazy = modulus.mul_lazy(a, b);
+                assert!(lazy < 2 * q);
+                assert_eq!(u128::from(lazy) + u128::from(k) * u128::from(q), product);
+                assert_eq!(lazy % q, (product % u128::from(q)) as u64);
+            }
+        }
     }
 }

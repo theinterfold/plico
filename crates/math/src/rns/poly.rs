@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use core::marker::PhantomData;
+mod ntt;
 
 use super::Modulus;
+pub use ntt::{NegacyclicNtt, Ntt};
 
 /// A ring, polynomial import or operation failed validation.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,12 +16,20 @@ pub enum PolyError {
     DuplicateModulus,
     /// The residue buffer cannot fit in a slice on this target.
     CapacityExceeded,
-    /// The buffer length differs from [`Ring::word_len`].
+    /// The residue, root or table count differs from the required size.
     WrongLength,
     /// A residue is at least its limb's modulus.
     NonCanonicalResidue,
     /// The degree or ordered moduli differ.
     RingMismatch,
+    /// The transform requires a degree of at least eight.
+    UnsupportedDegree,
+    /// A limb is not prime or does not admit a primitive `2n`-th root.
+    InvalidNttModulus,
+    /// A supplied root is noncanonical or has the wrong order.
+    InvalidRoot,
+    /// The evaluations use different points in at least one slot.
+    OrderMismatch,
 }
 
 /// Ordered product of `(ℤ/qᵢℤ)[X]/(Xⁿ + 1)`. Coprimality and NTT roots are unchecked.
@@ -31,17 +40,14 @@ pub struct Ring<'r> {
 }
 
 /// Coefficients in ascending powers of `X` within each limb.
-pub enum Coeff {}
+pub struct Coeff;
 
-/// Evaluations in transform order. There is no raw import for this form.
-pub enum Ntt {}
-
-/// A borrowed view of canonical residues. The caller supplies the correct form and order.
+/// A borrowed view of canonical residues. Only coefficient form can be imported.
 #[must_use]
 pub struct Poly<'r, Form, Storage> {
     ring: Ring<'r>,
+    form: Form,
     residues: Storage,
-    form: PhantomData<Form>,
 }
 
 impl<'r> Ring<'r> {
@@ -55,10 +61,10 @@ impl<'r> Ring<'r> {
         if moduli.is_empty() {
             return Err(PolyError::EmptyBasis);
         }
-        let words = degree
+        let residue_count = degree
             .checked_mul(moduli.len())
             .ok_or(PolyError::CapacityExceeded)?;
-        if words > isize::MAX as usize / size_of::<u64>() {
+        if residue_count > isize::MAX as usize / size_of::<u64>() {
             return Err(PolyError::CapacityExceeded);
         }
         for (i, modulus) in moduli.iter().enumerate() {
@@ -79,17 +85,17 @@ impl<'r> Ring<'r> {
         self.moduli
     }
 
-    /// Exact number of `u64` residues required for one polynomial.
-    pub fn word_len(&self) -> usize {
+    /// Number of `u64` residues per polynomial: one per coefficient per modulus.
+    pub fn residue_count(&self) -> usize {
         self.degree * self.moduli.len()
     }
 
     /// Residue payload only: `8 * degree * moduli.len()` bytes.
     pub fn byte_len(&self) -> usize {
-        self.word_len() * size_of::<u64>()
+        self.residue_count() * size_of::<u64>()
     }
 
-    /// Borrows exactly [`Self::word_len`] residues. At index `i*n + j`, supply
+    /// Borrows exactly [`Self::residue_count`] residues. At index `i*n + j`, supply
     /// the coefficient of `Xʲ` in `[0, qᵢ)`. Out-of-range values are rejected.
     pub fn import_coeffs<'a>(
         &self,
@@ -109,7 +115,7 @@ impl<'r> Ring<'r> {
     // Keep this private: callers must not be able to swap the validated slice.
     fn import<S: AsRef<[u64]>>(&self, residues: S) -> Result<Poly<'r, Coeff, S>, PolyError> {
         let slice = residues.as_ref();
-        if slice.len() != self.word_len() {
+        if slice.len() != self.residue_count() {
             return Err(PolyError::WrongLength);
         }
         for (limb, modulus) in slice.chunks_exact(self.degree).zip(self.moduli) {
@@ -119,19 +125,19 @@ impl<'r> Ring<'r> {
         }
         Ok(Poly {
             ring: *self,
+            form: Coeff,
             residues,
-            form: PhantomData,
         })
     }
 }
 
-impl<'r, S: AsRef<[u64]>> Poly<'r, Coeff, S> {
+impl<'r, Form, S: AsRef<[u64]>> Poly<'r, Form, S> {
     /// The ring used to validate this polynomial.
     pub fn ring(&self) -> Ring<'r> {
         self.ring
     }
 
-    /// Canonical coefficients, one contiguous limb per modulus.
+    /// Canonical coefficients or evaluations, one contiguous limb per modulus.
     pub fn residues(&self) -> &[u64] {
         self.residues.as_ref()
     }
@@ -158,3 +164,7 @@ impl Poly<'_, Coeff, &mut [u64]> {
         Ok(())
     }
 }
+
+#[cfg(any(test, doctest))]
+#[path = "tests/poly.rs"]
+mod tests;

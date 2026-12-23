@@ -2,7 +2,7 @@
 
 mod poly;
 
-pub use poly::{Coeff, Ntt, Poly, PolyError, Ring};
+pub use poly::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
 
 /// A public input failed a range or compatibility check.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,16 +70,35 @@ impl Modulus {
         // For R = 2¹²⁸ and x = integer, k = floor(x·floor(R/q)/R).
         // Since x/R < 1, rounding R/q down makes k exact or one short.
         let (_, k) = integer.carrying_mul(self.barrett_reciprocal, 0);
-        self.finish_reduction(integer as u64, k as u64)
-    }
-
-    // Both estimates give 0 ≤ x − k·q < 2q < 2⁶³, so the low words suffice.
-    fn finish_reduction(&self, x_low: u64, k_low: u64) -> Residue<'_> {
-        let remainder = x_low.wrapping_sub(k_low.wrapping_mul(self.q));
+        let remainder = self.lazy_remainder(integer as u64, k as u64);
         Residue {
             modulus: self,
             value: self.reduce_once(remainder),
         }
+    }
+
+    // Both estimates give 0 ≤ x − k·q < 2q < 2⁶³, so the low words suffice.
+    fn lazy_remainder(&self, x_low: u64, k_low: u64) -> u64 {
+        x_low.wrapping_sub(k_low.wrapping_mul(self.q))
+    }
+
+    fn estimate_product_quotient(&self, a: u64, b: u64) -> u64 {
+        // W = 2⁶⁴, μ = floor(W²/q). Since b < q, b·μ < W² and s < W.
+        let s = ((u128::from(b) * self.barrett_reciprocal) >> 64) as u64;
+        // 0 ≤ b·W/q − s < 1 + b/W. For a < 2q and b < q < W/4,
+        // 0 ≤ ab/q − as/W < 5/8. Thus k is exact or one short.
+        let (_, k) = a.carrying_mul(s, 0);
+        k
+    }
+
+    // Generalized Shoup: [0, 2q) × [0, q) → [0, 2q). Order matters here.
+    fn mul_lazy(&self, a: u64, b: u64) -> u64 {
+        debug_assert!(a < 2 * self.q && b < self.q);
+        self.lazy_remainder(a.wrapping_mul(b), self.estimate_product_quotient(a, b))
+    }
+
+    fn mul_reduced(&self, a: u64, b: u64) -> u64 {
+        self.reduce_once(self.mul_lazy(a, b))
     }
 
     fn is_canonical(&self, value: u64) -> bool {
@@ -91,8 +110,9 @@ impl Modulus {
         self.reduce_once(a + b)
     }
 
-    // For canonical a and b, a+q−b and q−a also fit below 2q.
+    // One correction suffices for [0, 2q), including a+q−b and q−a for canonical inputs.
     fn reduce_once(&self, value: u64) -> u64 {
+        debug_assert!(value < 2 * self.q);
         if value >= self.q {
             value - self.q
         } else {
@@ -132,18 +152,10 @@ impl Residue<'_> {
     /// Generalized Shoup multiplication reuses the reciprocal from [`Modulus::new`].
     pub fn try_mul(&self, rhs: &Residue<'_>) -> Result<Self, ModularError> {
         self.check_same_modulus(rhs)?;
-        let k = self.estimate_product_quotient(rhs);
-        let product_low = self.value.wrapping_mul(rhs.value);
-        Ok(self.modulus.finish_reduction(product_low, k))
-    }
-
-    fn estimate_product_quotient(&self, rhs: &Residue<'_>) -> u64 {
-        // W = 2⁶⁴, μ = floor(W²/q). Since b < q, b·μ < W² and s = floor(b·μ/W) < W.
-        let s = ((u128::from(rhs.value) * rhs.modulus.barrett_reciprocal) >> 64) as u64;
-        // The two roundings give 0 ≤ b·W/q − s < 1 + b/W. With a,b < q < W/4,
-        // 0 ≤ a·b/q − a·s/W < 5/16, so k = floor(a·s/W) is exact or one short.
-        let (_, k) = self.value.carrying_mul(s, 0);
-        k
+        Ok(Self {
+            value: self.modulus.mul_reduced(self.value, rhs.value),
+            ..*self
+        })
     }
 
     /// Returns `−a mod q`, preserving zero.
@@ -161,7 +173,5 @@ impl Residue<'_> {
 }
 
 #[cfg(any(test, doctest))]
-mod tests {
-    mod poly;
-    mod rns;
-}
+#[path = "tests/rns.rs"]
+mod tests;

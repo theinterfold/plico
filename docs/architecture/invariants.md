@@ -2,15 +2,18 @@
 
 ## Enforced now
 
-`plico-math` supports [scalar arithmetic][scalar tests] and [polynomial addition][polynomial tests]
-for [public inputs only][security]. Callers supply the correct coefficient and limb order.
+`plico-math` supports [scalar arithmetic][scalar tests], [polynomial addition][polynomial tests]
+and [negacyclic multiplication][product] for [public inputs only][security]. Callers supply
+the coefficient and limb order and choose the roots required by their protocol.
 
 | ID | Guarantee | Regression check |
 |---|---|---|
 | A1 | Match degree and ordered moduli by value. | At degree 8, accept restored `[17, 97]`. [Reject][mismatch] `[97, 17]` and `[17, 113]` before any write. |
 | A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. |
-| A3 | Bound sums, products and carries before narrowing. | For canonical `a,b` and quotient estimate `k`, [verify][estimate] `0 ≤ ab − kq < 2q` at full width. |
-| A4 | `Poly::try_add_assign` requires two coefficient polynomials. | [Changing only the right operand][forms] from `Coeff` to `Ntt` fails to compile. |
+| A3 | Bound sums, products and carries before narrowing. | [Verify][estimate] `0 ≤ ab − kq < 2q` at full width, including [lazy `a < 2q`][lazy] with `b < q`. |
+| A4 | Add coefficients and multiply evaluations in matching order. Invert with the original transform. | [Reject mixed forms][forms] at compile time. [Reject a permutation][order] before any write. Require [`X⁷·X = −1`][product] and [signed convolution][convolution]. |
+| A8 | Choose the transform from public parameters. Its shared table has exactly `n` words per limb; both directions need zero scratch buffers. | [Reject][setup] degree four, wrong lengths, ineligible primes, composites and invalid roots before writing the table. |
+| A10 | Fixed roots determine the ordered evaluation slots and canonical outputs. | [Check][points] the image of `X` and a supplied inverse vector. [Repeat][profiles] across the profile and auxiliary primes. |
 
 ### A3: multiplication and reduction
 
@@ -30,7 +33,6 @@ ring and arithmetic ranges.
 
 | ID | Requirement | Acceptance check |
 |---|---|---|
-| A4 | Preserve the ring and evaluation order through transforms. | Transform `X` to the ordered points. Require `X⁷·X ≡ −1 mod (X⁸ + 1)`. A cyclic transform gives `+1`. |
 | A5 | Preserve the caller’s chosen lift. | Extend `16 mod 17` to modulus 13. New limb: canonical `16 → 3`, centered `−1 → 12`. |
 | A6 | For odd `Q`, decode `u` as `⌊(t·u + (Q−1)/2)/Q⌋ mod t`. | At `Q = 17, t = 5`, require `15 → 4` and `16 → 0`. Truncation misses the wrap. |
 | A7 | For a signed sum of `n` products with operand bounds `A,B`, require auxiliary modulus product `P > 2nAB`. | `n = 8`, all `aᵢ = 1, bᵢ = 2`: coefficient 7 is `16 ≡ −1 mod 17`. Reject `P = 17` even for zeros under the same bounds. |
@@ -118,11 +120,18 @@ the entire prefix is zero.
 [security]: ../../SECURITY.md
 [scalar tests]: ../../crates/math/src/rns/tests/rns.rs
 [polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
-[forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L17
-[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L180-L199
-[import]: ../../crates/math/src/rns/tests/poly.rs#L105-L136
+[forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L32
+[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L250-L271
+[import]: ../../crates/math/src/rns/tests/poly.rs#L176-L206
+[setup]: ../../crates/math/src/rns/tests/poly.rs#L273-L305
+[product]: ../../crates/math/src/rns/tests/poly.rs#L307-L337
+[points]: ../../crates/math/src/rns/tests/poly.rs#L339-L371
+[order]: ../../crates/math/src/rns/tests/poly.rs#L373-L436
+[convolution]: ../../crates/math/src/rns/tests/poly.rs#L438-L478
+[profiles]: ../../crates/math/src/rns/tests/poly.rs#L480-L577
 [modulus]: ../../crates/math/src/rns/tests/rns.rs#L91-L102
 [estimate]: ../../crates/math/src/rns/tests/rns.rs#L5-L23
+[lazy]: ../../crates/math/src/rns/tests/rns.rs#L176-L191
 [reciprocal]: ../../crates/math/src/rns/tests/rns.rs#L55-L67
 [shoup-test]: ../../crates/math/src/rns/tests/rns.rs#L104-L121
 [wide]: ../../crates/math/src/rns/tests/rns.rs#L123-L132

@@ -26,6 +26,7 @@ Extract a crate only for isolation or a second consumer.
 | [D9](#d9-one-reciprocal-per-modulus) | Arithmetic | [Barrett][barrett] for any `u128`; generalized Shoup for canonical residue products. |
 | D10 | [Storage][ring] | Borrow the ordered basis and residues. Callers bound the basis length because allocation-free duplicate checks take quadratic time. |
 | D11 | [Coprimality][addition] | Check it where reconstruction requires it. Addition works over `[9, 15]`, which cannot distinguish `0` from `45`. |
+| [D12](#d12-one-table-for-both-directions) | Negacyclic NTT | Borrow a caller-supplied root per prime and one reusable table. Bind each evaluation to its transform. |
 
 ### D9: one reciprocal per modulus
 
@@ -40,6 +41,25 @@ on demand avoids a factor table and the high half of a 128-by-128-bit product.
 [Exploring Generalization of Shoup Modular Multiplier][shoup] (GLSVLSI 2024),
 Eq. (2). Plico sets both shifts to 64 bits.
 
+### D12: one table for both directions
+
+[`NegacyclicNtt`][transform] requires power-of-two `n ≥ 8`, prime `q ≡ 1 mod 2n`
+and `ψⁿ ≡ −1`. Slot `j` evaluates at `ψ^(2·rev(j)+1)` with `log₂(n)` reversed bits.
+This incorporates the negacyclic twist. For compatibility, supply the root from
+slot zero of the [reference transform][fork] of `X`. A different root can permute
+seeded evaluations. Check the [ordered points, inverse and products][vectors] on upgrades.
+
+The table stores `n⁻¹` and `n−1` powers of `ψ`. Mirrored powers in each stage
+multiply to `−1`, so reversing that stage and negating the difference supplies
+the inverse factors. [Generalized Shoup][lazy] allows the first operand below `2q` and the
+second below `q`. Each butterfly folds its sum and biased difference from
+`[0, 4q)` into `[0, 2q)`. Both directions return canonical residues.
+
+The [fork package][deps] brings sampling and dispatch into the graph. Its isolated
+scalar butterflies need four tables and separate setup. [Target checks][checks]
+favored a local kernel for table size, setup and browser time. The extraction
+was faster for repeated native transforms and used fewer guest instructions per pair.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
 
 [barrett]: https://doi.org/10.1007/3-540-47721-7_24
@@ -48,6 +68,11 @@ Eq. (2). Plico sets both shifts to 64 bits.
 [deps]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/Cargo.toml#L17-L45
 [probe]: https://github.com/theinterfold/plico/issues/8#issuecomment-7845197328
 [reduce]: ../../crates/math/src/rns/mod.rs#L68-L83
-[mul]: ../../crates/math/src/rns/mod.rs#L131-L147
+[mul]: ../../crates/math/src/rns/mod.rs#L151-L159
 [ring]: ../../crates/math/src/rns/poly.rs
-[addition]: ../../crates/math/src/rns/tests/poly.rs#L72-L81
+[addition]: ../../crates/math/src/rns/tests/poly.rs#L142-L151
+[transform]: ../../crates/math/src/rns/poly/ntt.rs
+[fork]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/ntt/native.rs#L60-L157
+[vectors]: ../../crates/math/src/rns/tests/poly.rs#L339-L577
+[lazy]: ../../crates/math/src/rns/mod.rs#L85-L102
+[checks]: ../qualification/ntt.md
