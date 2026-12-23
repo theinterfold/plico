@@ -2,6 +2,30 @@
 
 use crate::rns::{ModularError::*, Modulus};
 
+// Each pair gives a modulus and the image of X in slot zero at n=16384.
+// Keep the arithmetic tests independent of the protocol crate.
+pub(super) const THRESHOLD: [(u64, u64); 6] = [
+    (4_503_599_637_200_897, 3_026_062_590_873_944),
+    (4_503_599_635_628_033, 2_970_766_075_829_508),
+    (4_503_599_634_644_993, 2_756_347_022_816_665),
+    (4_503_599_634_579_457, 4_426_111_538_498_088),
+    (4_503_599_633_989_633, 2_868_419_873_825_081),
+    (4_503_599_632_613_377, 48_836_000_708_790),
+];
+pub(super) const TRANSPORT: [(u64, u64); 2] = [
+    (18_014_398_510_661_633, 16_914_711_519_538_200),
+    (18_014_398_511_382_529, 2_212_550_988_622_070),
+];
+// Largest primes ≡ 1 mod 32768 below 2⁶⁰.
+pub(super) const AUXILIARY: [(u64, u64); 6] = [
+    (1_152_921_504_606_748_673, 678_811_270_598_863_908),
+    (1_152_921_504_606_683_137, 707_348_609_015_414_710),
+    (1_152_921_504_606_584_833, 729_819_501_508_738_048),
+    (1_152_921_504_605_962_241, 867_843_224_812_317_591),
+    (1_152_921_504_604_979_201, 1_093_853_472_590_820_492),
+    (1_152_921_504_600_260_609, 947_855_293_421_402_106),
+];
+
 fn check_arithmetic(q: u64, values: impl IntoIterator<Item = u64> + Clone) {
     let modulus = Modulus::new(q).unwrap();
     let q = i128::from(q);
@@ -122,7 +146,7 @@ fn generalized_shoup_can_underestimate_the_quotient_by_one() {
 
 #[test]
 fn squaring_minus_one_gives_one_even_for_wide_products() {
-    for q in [17, 4_503_599_637_200_897, (1 << 62) - 1] {
+    for q in [17, THRESHOLD[0].0, (1 << 62) - 1] {
         let modulus = Modulus::new(q).unwrap();
         let x = modulus.import(q - 1).unwrap();
         let square = u128::from(q - 1) * u128::from(q - 1);
@@ -154,20 +178,8 @@ fn every_pair_of_small_residues_matches_integer_arithmetic() {
 
 #[test]
 fn profile_and_near_limit_moduli_match_integer_arithmetic() {
-    for q in [
-        65_537,
-        0x0010_0000_0096_0001,
-        0x0010_0000_007e_0001,
-        0x0010_0000_006f_0001,
-        0x0010_0000_006e_0001,
-        0x0010_0000_0065_0001,
-        0x0010_0000_0050_0001,
-        0x0040_0000_0012_0001,
-        0x0040_0000_001d_0001,
-        1 << 61,
-        (1 << 62) - 2,
-        (1 << 62) - 1,
-    ] {
+    let profile = THRESHOLD.into_iter().chain(TRANSPORT).map(|(q, _)| q);
+    for q in profile.chain([65_537, 1 << 61, (1 << 62) - 2, (1 << 62) - 1]) {
         check_arithmetic(q, [0, 1, 2, q / 2, q / 2 + 1, q - 2, q - 1]);
         check_reduction(q);
     }
@@ -175,7 +187,7 @@ fn profile_and_near_limit_moduli_match_integer_arithmetic() {
 
 #[test]
 fn lazy_products_allow_one_unreduced_operand() {
-    for q in (2..=64).chain([4_503_599_637_200_897, (1 << 62) - 1]) {
+    for q in (2..=64).chain([THRESHOLD[0].0, (1 << 62) - 1]) {
         let modulus = Modulus::new(q).unwrap();
         for a in [q, q + 1, q + q / 2, 2 * q - 2, 2 * q - 1] {
             for b in [0, 1, q / 2, q - 2, q - 1] {
@@ -207,4 +219,33 @@ fn dropping_a_scalar_requires_cleanup_even_after_import() {
     let modulus = Modulus::new(17).unwrap();
     let x = modulus.import(16).unwrap();
     assert_eq!(x.into_u64(), 16);
+}
+
+#[test]
+fn barrett_reduces_products_of_full_words() {
+    let q = (1_u64 << 62) - 1;
+    let modulus = Modulus::new(q).unwrap();
+    let word = u128::from(u64::MAX);
+    // 2⁶⁴ − 1 = 4q + 3. Keeping only the low word of the square gives 1.
+    assert_eq!(modulus.reduce(word * word).into_u64(), 9);
+    assert_eq!(modulus.reduce(word * u128::from(q - 1)).into_u64(), q - 3);
+}
+
+#[test]
+fn public_inverses_exist_exactly_for_units() {
+    // Enumerate possible inverses, including even and composite moduli.
+    // Nonzero is insufficient: e.g. 3 has no inverse modulo 15.
+    for q in 2..80 {
+        let m = Modulus::new(q).unwrap();
+        for x in 0..2 * q {
+            assert_eq!(m.invert_public(x), (1..q).find(|y| x * y % q == 1));
+        }
+    }
+    // The unreduced input 4q+3 exceeds the signed word range. Since
+    // q ≡ 2 mod 3, (q+1)/3 is an integer and inverts 3 modulo q.
+    let q = (1_u64 << 62) - 2;
+    assert_eq!(
+        Modulus::new(q).unwrap().invert_public(4 * q + 3),
+        Some((q + 1) / 3)
+    );
 }

@@ -1,0 +1,35 @@
+Public C3 fixtures, degree 16384, one worker, release. See arithmetic.md for pins.
+Sorted input manifest SHA-256: 1386fa71296ff9834634b7145128e9531bb0d80130617cd41b7c1ad6e7746449
+native.log excerpts (shared parameter headers omitted)
+
+bash qualify bench "$V1" encryption
+V1 C3 witness               696.951458 ms [694479042, 696829833, 696951458, 697183542, 698490375]
+four separate factors         2.975500 ms [2913042, 2927875, 2975500, 3105583, 3689375]
+one shared factor             2.276417 ms [2214666, 2234209, 2276417, 2280084, 2361083]
+C3 PK commitment             44.228667 ms [44148375, 44216334, 44228667, 44428916, 45133167]
+C3 share root                11.124667 ms [11020459, 11115292, 11124667, 11292458, 11383916]
+Plico C3 core                 2.854375 ms [2741125, 2817458, 2854375, 2912458, 2916625]
+Plico C3 + V1 SAFE           58.397125 ms [57645500, 57697083, 58397125, 58413000, 58525958]
+C3: 1 encrypted rows matched, 0 local roots; key seeds 100+id, coins 1000+12*id+6*kind+limb
+
+bash qualify bench "$V1" encryption.dealer
+C3 after 1 rows: [V1 witness, Plico core, Plico + V1 SAFE] ns [696525458, 2939875, 57570958]
+C3 after 12 rows: [V1 witness, Plico core, Plico + V1 SAFE] ns [8294796956, 33471625, 690202585]
+C3 after 216 rows: [V1 witness, Plico core, Plico + V1 SAFE] ns [149759733679, 606199124, 12505243503]
+C3: 216 encrypted rows matched, 12 local roots; key seeds 100+id, coins 1000+12*id+6*kind+limb
+
+bash qualify alloc "$V1" encryption
+V1 C3 witness: 437618 requests, 59847360 bytes, peak +17506992 live bytes
+four separate factors: 0 requests, 0 bytes, peak +0 live bytes
+one shared factor: 0 requests, 0 bytes, peak +0 live bytes
+C3 PK commitment: 2 requests, 524320 bytes, peak +524288 live bytes
+C3 share root: 18 requests, 133600 bytes, peak +17056 live bytes
+Plico C3 core: 0 requests, 0 bytes, peak +0 live bytes
+Plico C3 + V1 SAFE: 20 requests, 657920 bytes, peak +524288 live bytes
+C3: 1 encrypted rows matched, 0 local roots; key seeds 100+id, coins 1000+12*id+6*kind+limb
+
+bash qualify alloc "$V1" encryption.dealer
+C3 after 1 rows: peak additional live bytes [V1 witness, Plico core, Plico + V1 SAFE] [17517960, 0, 524288], largest V1 output 9902808 bytes, [forward, inverse, host hashes] [10, 8, 10]
+C3 after 12 rows: peak additional live bytes [V1 witness, Plico core, Plico + V1 SAFE] [17517960, 0, 524288], largest V1 output 9904944 bytes, [forward, inverse, host hashes] [120, 96, 120]
+C3 after 216 rows: peak additional live bytes [V1 witness, Plico core, Plico + V1 SAFE] [17517960, 0, 524288], largest V1 output 9907064 bytes, [forward, inverse, host hashes] [2160, 1728, 2160]
+C3: 216 encrypted rows matched, 12 local roots; key seeds 100+id, coins 1000+12*id+6*kind+limb

@@ -2,41 +2,53 @@
 
 ## Enforced now
 
-`plico-math` supports [scalar arithmetic][scalar tests], [polynomial addition][polynomial tests]
-and [negacyclic multiplication][product] for [public inputs only][security]. Callers supply
-the coefficient and limb order and choose the roots required by their protocol.
+Both crates support [public inputs only][security]. `plico-math` checks the ring,
+residues and arithmetic ranges. `plico-bfv` chooses the lift, rounding and sampling
+rules. Callers supply the ordered parameters, authenticated labels and random words.
+Run `bash qualify exact` for the Rust checks in both profiles. Select a test by
+module and name prefix, for example `bash qualify exact poly.ordered_evaluations`.
+The [manual checks][arithmetic] require additional tools or reference sources.
 
 | ID | Guarantee | Regression check |
 |---|---|---|
-| A1 | Match degree and ordered moduli by value. | At degree 8, accept restored `[17, 97]`. [Reject][mismatch] `[97, 17]` and `[17, 113]` before any write. |
-| A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits and scan every word after checking length. | At `q = 17`, [accept `16` and reject `17` and `2³²`][import]. [Distinguish][modulus] `17` from `2³² + 17`. [Count][scan] invalid words across limbs. |
-| A3 | Bound sums, products and carries before narrowing. Use one conditional subtraction for each correction at `q` or `2q`. | [Verify][estimate] `0 ≤ ab − kq < 2q` at full width, including [lazy `a < 2q`][lazy] with `b < q`. [Check both correction ranges][fold]. |
-| A4 | Add coefficients and multiply evaluations in matching order. Invert with the original transform. | [Reject mixed forms][forms] at compile time. [Reject a permutation][order] before any write. Require [`X⁷·X = −1`][product] and [signed convolution][convolution]. |
-| A8 | Public parameters fix the transform schedule. One table and two disjoint operands each need `n` words per limb. No extra scratch. | [Check slice bounds][size], [setup][setup] and [both capacities][capacity] before writing. Check [operation counts][qualification] and [build without an allocator][workspace]. |
-| A10 | Fixed roots determine the ordered evaluation slots and canonical outputs. | [Check][points] the image of `X` and a supplied inverse vector. [Repeat][profiles] across the profile and auxiliary primes. |
-| A12 | Drop clears the stored scalar word. Temporary scopes clear entire residue and byte slices on return, error or Rust unwinding. Product cleanup starts once both buffers fit. | [Require scalar drop][drop] and [review stores][qualification]. [Reject overlap and escaping borrows][escape]. [Check reuse][clear] and [stop during fill, after multiplication or during conversion][lifecycle]. |
+| A1 | Match degree and ordered moduli by value. | At degree 8, accept restored `[17, 97]`. [Reject][poly] `[97, 17]` and `[17, 113]` before any write. |
+| A2 | Import only `0 ≤ x < q` in each limb. Compare all 64 modulus bits and scan every word after checking length. | At `q = 17`, [accept `16`, reject `17` and `2³²`, count invalid words across limbs][poly]. [Distinguish][rns] `17` from `2³² + 17`. |
+| A3 | Bound sums, products and carries before narrowing. Use one conditional subtraction for each correction at `q` or `2q`. | [Verify][rns] `0 ≤ ab − kq < 2q` at full width, including lazy `a < 2q` with `b < q`. Check both correction ranges. |
+| A4 | Add coefficients or evaluations in matching order. Multiply matching evaluations and invert with the original transform. | [Reject mixed forms and permuted slots][poly], including after copying. Check every coefficient, canonical squares, `X⁷·X = −1` and signed convolution. |
+| A5 | Choose the canonical or centered representative of an odd, pairwise coprime basis. | [Project][projection] `16 mod 17` to `3` or `12` modulo 13. Check the shift `500 mod 8 = 4` at `Q=1001`, shared targets, reordered inputs, a 129-bit sum and missing inverses. |
+| A6 | For odd `Q` coprime to `t`, decode `⌊(tu+(Q−1)/2)/Q⌋ mod t`. Scale all three tensor components with centered inputs and nearest rounding. | [Decode][decode] `15 → 4`, `16 → 0` at `(17,5)` and both sides of 65,537 thresholds. [Check both signs and both cross terms][tensor] before decryption. |
+| A7 | Require disjoint auxiliary primes with `P > 2nAB` for a signed product and `P > tnQ` for tensor scaling. | [Accept `±824` at `P=1649`][bounded]. Reject larger bounds before reading inputs. [Reject five primes][tensor] and repeat with six in both orders. |
+| A8 | Public shapes and bounds fix transform, projection and product workspaces. Small fixes ten terms and 19 recipients. | Check [slice and table capacities][poly], [untouched short decode buffers][decode] and [Horner extrema][sharing]. Replay [transform counts][qualification], [projection counts and allocator controls][controls]. |
+| A9 | Emit `n` signed coefficients on success. For odd `q`, return `d=x+qr` with `d` centered. Preserve the signed sample in each limb and the Small split at bit 145. | Check [long division and a 65-bit quotient][bounded]. [Check `B+e` and the split carry by subtraction][sampling] and compare [all six quotient rows][split]. |
+| A10 | Fixed roots bind ordered slots. Labels separate purposes, slots, coefficients, mask powers, limbs and attempts. | Check the [image of `X`][poly] and [twelve ordered anchors][anchors]. [Reverse workers and force both sides of each mask cutoff][sharing]. [Check slot bytes and vary unused bits][sampling]. Manually [rederive rows and permute roots][replay]. |
+| A11 | Deal row `r` to member `coordinates[r]−1`. Use `id+1` for the ten selected members of the authenticated 14-member roster. | [Recover a rotated deal and separately check all 1,001 subsets][sharing]. Reject missing, duplicate, foreign or mismatched shares before writing. The application verifies each binding. |
+| A12 | Drop clears stored scalars, sampled offsets, splits and reserved noise. Temporary scopes clear entire admitted slices on return, error or Rust unwinding. | Check [scalar][rns] and [sample cleanup][sampling], [overlap, reuse and late errors][poly], [failed products][bounded] and [consumption][opening-owner]. Inspect [scalar][qualification] and [sample stores][controls]. |
+
+### C3: one public share row
+
+- **A3, A7, A8.** [Check][encryption] the selected threshold prime, ordered
+  transport basis, level, centered key, ternary `u` and single lifts of both
+  errors before authentication. Check `14n` scratch words and both signs at
+  the product bound. Accept dealer 18 at degree 16,384 and reject degree
+  32,768 before touching scratch. [Count][c3] transforms for one, twelve and 216 rows.
+- **A9, A10.** Compare both signed equations with schoolbook multiplication.
+  Change only `z` or one quotient. Reject a changed key, label or share under
+  the fixture callback. [Replay][c3] the C0 anchor, C2 roots frozen in
+  dealing order and ciphertext commitment, including the original indices.
+- **A12.** [Check][encryption] the whole scratch slice after a failed binding,
+  consumer error or unwind. The [compile check][row] prevents returning the
+  borrowed evidence. The caller owns the coins and any retained copies.
 
 ### A3: multiplication and reduction
 
 | Test | Expected | Why check it |
 |---|---|---|
-| [Shared reciprocal][reciprocal], `q = 8` | `μ = ⌊2¹²⁸/q⌋ = 2¹²⁵` | `reduce(8)` returns `0` with either `2¹²⁵` or `2¹²⁵ − 1`. |
-| [Generalized Shoup][shoup-test], `(q−1)²`, `q = 2⁶²−1` | [Mazonka et al., Eq. (2)][shoup]: `k = q−3`, then `q+1 → 1` | A switch to [Barrett][d9] changes `k` to `q−2` but still returns `1`. |
-| [Wide product][wide], `(q−1)²`, `q = 4503599637200897` | `1` | Reducing only the low word gives `96636764160000`. |
-| [Barrett][carry], `17·(2⁶⁴+1) mod 17` | `0` | Dropping the carry between cross-products leaves `17` after correction. |
+| `rns.barrett_reciprocal`, `q = 8` | `μ = ⌊2¹²⁸/q⌋ = 2¹²⁵` | `reduce(8)` returns `0` with either `2¹²⁵` or `2¹²⁵ − 1`. |
+| `rns.generalized_shoup`, `(q−1)²`, `q = 2⁶²−1` | [Mazonka et al., Eq. (2)][shoup]: `k = q−3`, then `q+1 → 1` | A switch to [Barrett][d9] changes `k` to `q−2` but still returns `1`. |
+| `rns.squaring_minus_one`, `(q−1)²`, `q = 4503599637200897` | `1` | Reducing only the low word gives `96636764160000`. |
+| `rns.every_pair_of_small_residues`, `17·(2⁶⁴+1) mod 17` | `0` | Dropping the carry between cross-products leaves `17` after correction. |
 
 ## Future requirements
-
-### Arithmetic
-
-`plico-bfv` selects the lift, rounding rule and operand bounds. `plico-math` checks the
-ring and arithmetic ranges.
-
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| A5 | Preserve the caller’s chosen lift. | Extend `16 mod 17` to modulus 13. New limb: canonical `16 → 3`, centered `−1 → 12`. |
-| A6 | For odd `Q`, decode `u` as `⌊(t·u + (Q−1)/2)/Q⌋ mod t`. | At `Q = 17, t = 5`, require `15 → 4` and `16 → 0`. Truncation misses the wrap. |
-| A7 | For a signed sum of `n` products with operand bounds `A,B`, require auxiliary modulus product `P > 2nAB`. | `n = 8`, all `aᵢ = 1, bᵢ = 2`: coefficient 7 is `16 ≡ −1 mod 17`. Reject `P = 17` even for zeros under the same bounds. |
 
 ### Operations
 
@@ -45,7 +57,7 @@ ring and arithmetic ranges.
 | A8 | Public parameters alone determine the kernel and scratch size. | Compare plans for zero and maximal inputs. Audit both crates for secret-dependent fallbacks. |
 | A9 | Witnesses satisfy the integer identity. | For `3 = 17 + 7r`, accept `−2`. Reject `−1`, which still passes modulo 7. |
 | A10 | Fixed inputs and labelled randomness give identical outputs across targets and schedules. | Reverse worker completion order. Match public rows, bytes, statements and commitments to the same vectors. Reject swapped labels. |
-| A11 | Interpolate at authenticated committee coordinates. | Modulo 17, the line through `(2,11)` and `(5,3)` has constant `5`. Renumbering to `1,2` gives `2`. |
+| A11 | Bind the interpolation inputs to verified publications and C7. | Reject a stale proof or a change to the roster, selected identities or original coordinates. |
 | A12 | Owners clear all secret copies on success, error and cancellation across workers. | Fail a worker late. Check scratch before reuse. Inspect conversion buffers, witnesses and partial sponge states. |
 
 ### Where checks meet
@@ -94,8 +106,10 @@ the entire prefix is zero.
 
 #### Noise and retries (A10, A12)
 
-- **Reservation.** Before private work, the application durably pairs slot and target
-  one-to-one per member and key. Reject reassignment in either direction, even after failure.
+- **Reservation.** The application reloads and authenticates the exact noise share.
+  A valid zero share and a cleared buffer can have identical bytes. Before private work,
+  durably pair slot and target one-to-one per member and key. Reject reassignment in
+  either direction, even after failure.
 - **Use.** C4 key and noise commitments share a domain. Reject role or slot changes even
   for identical values. Consume the noise owner before C6 workers borrow it. A second
   use must fail to compile.
@@ -119,34 +133,24 @@ the entire prefix is zero.
    its test. Keep open requirements under the same ID. Never reuse a retired ID.
 
 [security]: ../../SECURITY.md
-[scalar tests]: ../../crates/math/src/rns/tests/rns.rs
-[polynomial tests]: ../../crates/math/src/rns/tests/poly.rs
-[forms]: ../../crates/math/src/rns/tests/poly.rs#L3-L32
-[escape]: ../../crates/math/src/rns/tests/poly.rs#L34-L81
-[size]: ../../crates/math/src/rns/tests/poly.rs#L205-L226
-[mismatch]: ../../crates/math/src/rns/tests/poly.rs#L302-L323
-[import]: ../../crates/math/src/rns/tests/poly.rs#L228-L258
-[setup]: ../../crates/math/src/rns/tests/poly.rs#L325-L357
-[product]: ../../crates/math/src/rns/tests/poly.rs#L359-L389
-[points]: ../../crates/math/src/rns/tests/poly.rs#L391-L423
-[order]: ../../crates/math/src/rns/tests/poly.rs#L425-L488
-[convolution]: ../../crates/math/src/rns/tests/poly.rs#L490-L530
-[profiles]: ../../crates/math/src/rns/tests/poly.rs#L532-L629
-[scan]: ../../crates/math/src/rns/tests/poly.rs#L631-L645
-[clear]: ../../crates/math/src/rns/tests/poly.rs#L647-L739
-[capacity]: ../../crates/math/src/rns/tests/poly.rs#L741-L794
-[lifecycle]: ../../crates/math/src/rns/tests/poly.rs#L796-L932
-[workspace]: ../qualification/ntt.md#temporary-products
-[fold]: ../../crates/math/src/rns/tests/rns.rs#L193-L202
-[drop]: ../../crates/math/src/rns/tests/rns.rs#L204-L210
+[projection]: ../../crates/math/src/rns/tests/projection.rs
+[bounded]: ../../crates/math/src/rns/tests/product.rs
+[decode]: ../../crates/bfv/src/tests/decode.rs
+[tensor]: ../../crates/bfv/src/tests/tensor.rs
+[sampling]: ../../crates/bfv/src/tests/sampling.rs
+[opening-owner]: ../../crates/bfv/src/sampling.rs
+[sharing]: ../../crates/bfv/src/tests/sharing.rs
+[encryption]: ../../crates/bfv/src/tests/encryption.rs
+[row]: ../../crates/bfv/src/encryption.rs
+[c3]: ../qualification/arithmetic.md#share-encryption
+[anchors]: ../../crates/bfv/src/tests/rows.rs
+[replay]: ../../qualification/replay.rs
+[arithmetic]: ../qualification/arithmetic.md#reproduce-the-checks
+[split]: ../../qualification/native/sharing.rs
+[controls]: ../qualification/arithmetic.md#release-controls
+[poly]: ../../crates/math/src/rns/tests/poly.rs
+[rns]: ../../crates/math/src/rns/tests/rns.rs
 [qualification]: ../qualification/ntt.md#corrections-and-cleanup
-[modulus]: ../../crates/math/src/rns/tests/rns.rs#L91-L102
-[estimate]: ../../crates/math/src/rns/tests/rns.rs#L5-L23
-[lazy]: ../../crates/math/src/rns/tests/rns.rs#L176-L191
-[reciprocal]: ../../crates/math/src/rns/tests/rns.rs#L55-L67
-[shoup-test]: ../../crates/math/src/rns/tests/rns.rs#L104-L121
-[wide]: ../../crates/math/src/rns/tests/rns.rs#L123-L132
-[carry]: ../../crates/math/src/rns/tests/rns.rs#L25-L46
 [shoup]: https://doi.org/10.1145/3649476.3660374
 [d9]: decisions.md#d9-one-reciprocal-per-modulus
 [profile]: https://github.com/theinterfold/plico/issues/28

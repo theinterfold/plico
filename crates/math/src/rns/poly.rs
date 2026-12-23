@@ -30,6 +30,12 @@ pub enum PolyError {
     InvalidRoot,
     /// The evaluations use different points in at least one slot.
     OrderMismatch,
+    /// Reconstruction needs an odd product of pairwise coprime moduli.
+    InvalidBasis,
+    /// The public reconstruction window is too small for the declared product.
+    InsufficientWindow,
+    /// An operand exceeded its declared magnitude.
+    BoundExceeded,
 }
 
 /// Ordered product of `(ℤ/qᵢℤ)[X]/(Xⁿ + 1)`. Coprimality and NTT roots are unchecked.
@@ -165,15 +171,21 @@ impl Poly<'_, Coeff, &mut [u64]> {
         if self.ring != rhs.ring {
             return Err(PolyError::RingMismatch);
         }
+        self.add_words(rhs.residues());
+        Ok(())
+    }
+}
+
+impl<Form> Poly<'_, Form, &mut [u64]> {
+    fn add_words(&mut self, rhs: &[u64]) {
         let n = self.ring.degree;
         let left = self.residues.chunks_exact_mut(n);
-        let right = rhs.residues().chunks_exact(n);
+        let right = rhs.chunks_exact(n);
         for ((a, b), modulus) in left.zip(right).zip(self.ring.moduli) {
             for (x, &y) in a.iter_mut().zip(b) {
                 *x = modulus.add_canonical_residues(*x, y);
             }
         }
-        Ok(())
     }
 }
 

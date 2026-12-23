@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: LGPL-3.0-only
+# Offline checks for public fixtures. Run from the workspace root.
+set -euo pipefail
+usage() {
+    cat <<'HELP'
+Usage: bash qualify COMMAND [ARGUMENTS]
+  exact [module[.test]]        Rust tests, debug and release
+  mutate [module[.fault]]      One fault at a time in a private copy
+  diff V1 [case]               Pinned comparisons, including rows and key sizes
+  bench V1 [case]              Five warmed samples, or one full dealer pass
+  alloc V1 [case]              Count requests and peak live bytes in a separate build
+  portable native              Shared integration test
+  portable web CHROME          Default and SIMD WASM
+  portable guest OPENVM        Guest execution meter
+  counts                       Instrument both projection lifts
+  noheap [target ...]          Allocator controls and assembly (default: host)
+  metrics [revision]           Size and complexity trends (default: main)
+
+Exact modules: rns, poly, projection, product, decode, tensor, sampling, sharing, rows, encryption.
+Native cases: projection, tensor[.midpoint], product[.c3|.c6],
+sharing[.key|.noise], recovery, decode.midpoint, encryption, rows and keys (diff only).
+Explicit only: encryption.dealer (diff, bench or alloc, 216 rows).
+Examples: bash qualify exact decode.midpoint
+          bash qualify mutate sampling.mask
+          bash qualify diff "$V1" decode.midpoint
+HELP
+}
+case ${1:-help} in
+    help|-h|--help) usage; exit;;
+    exact|mutate|metrics) test "$#" -le 2 || { usage >&2; exit 2; };;
+    diff|bench|alloc) test "$#" -ge 2 && test "$#" -le 3 || { usage >&2; exit 2; };;
+    portable)
+        case "$#:${2-}" in 2:native|3:web|3:guest) ;; *) usage >&2; exit 2;; esac;;
+    counts) test "$#" = 1 || { usage >&2; exit 2; };;
+    noheap) ;;
+    *) usage >&2; exit 2;;
+esac
+repo=$PWD
+src=$repo/qualification
+test -f "$src/native.sh" || { echo 'Run from the Plico root' >&2; exit 2; }
+export LC_ALL=C CARGO_NET_OFFLINE=true RAYON_NUM_THREADS=1
+mode=$1
+out=$(mktemp -d "${TMPDIR:-/tmp}/plico-$mode.XXXXXXXX")
+echo "Results: $out"
+exec > >(tee "$out/run.log") 2>&1
+{
+    printf 'bash qualify'; printf ' %q' "$@"; echo
+    git rev-parse HEAD
+    rustc +1.95.0 -vV
+    cargo +1.95.0 -V
+    git status --short --untracked-files=all
+} > "$out/run.txt"
+# Identify dirty and untracked inputs too. Only public project inputs belong here.
+git ls-files -co --exclude-standard -- Cargo.lock Cargo.toml rust-toolchain.toml clippy.toml \
+    qualify crates qualification | while IFS= read -r path; do
+    if test -f "$path"; then echo "$(git hash-object -- "$path")  $path"; fi
+done > "$out/inputs"
+shift
+case "$mode" in
+    exact)
+        args=(--workspace)
+        if test "$#" = 1; then
+            op=${1%%.*}
+            case "$op" in
+                rns) path="rns::tests";;
+                poly|projection|product) path="rns::$op::tests";;
+                decode|tensor|sampling|sharing|rows|encryption) path="tests::$op";;
+                *) usage >&2; exit 2;;
+            esac
+            args=(--workspace --lib)
+            filter="$path::"
+            if test "$op" != "$1"; then filter+=${1#*.}; fi
+        fi
+        for profile in debug release; do
+            flags=
+            if test "$profile" = release; then flags=--release; fi
+            cargo +1.95.0 test --locked "${args[@]}" $flags -- "${filter-}" | tee "$out/$profile.log"
+            grep -q '^test result: ok\. [1-9]' "$out/$profile.log" || { echo 'No matching tests'; exit 1; }
+        done;;
+    mutate) source "$src/mutate.sh";;
+    diff|bench|alloc) source "$src/native.sh";;
+    portable)
+        if test "$1" = native; then
+            cargo +1.95.0 test --locked --release -p plico-bfv --test portable
+        else
+            source "$src/portable.sh"
+        fi;;
+    counts|noheap) source "$src/controls.sh";;
+    metrics)
+        base=$(git rev-parse --verify "${1:-main}^{commit}")
+        mkdir "$out/base"
+        git archive "$base" | tar -xf - -C "$out/base"
+        echo "Base $base"
+        (cd "$out/base"; find . -type f | sort | awk -f "$src/metrics.awk")
+        echo "Working tree"
+        git ls-files -co --exclude-standard | sort | while IFS= read -r path; do
+            if test -f "$path"; then echo "$path"; fi
+        done | awk -f "$src/metrics.awk";;
+esac

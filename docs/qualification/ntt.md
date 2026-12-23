@@ -17,8 +17,8 @@ pointwise products, signed wrap, inverse normalization and round trips. Changing
 only `ψ = 12` to `ψ³ = 11` at `(n,q) = (8,17)` failed the `X` vector on all three.
 
 - Small cases: `(8,17)`, `(8,97)`, `(16,97)`, `(32,193)`. At `n = 16384`:
-  [six threshold and two transport primes][v1], plus [six 60-bit and three
-  62-bit test primes][tests]. Total: 278,592 product coefficients.
+  [six threshold and two transport primes][v1], plus [six 60-bit][bases] and
+  [three 62-bit][tests] test primes. Total: 278,592 product coefficients.
 - Per prime, start `s` at 37 and 151 for the two inputs and 331 for independent
   evaluation values. Before each word set `s = 6364136223846793005·s + 1 mod 2⁶⁴`
   and take `s mod q`. The eight V1 products also reproduced [#23][probe]’s
@@ -96,8 +96,9 @@ In each of four Chrome builds, JavaScript inspected both buffers, a byte
 slice and surrounding sentinels after 270 calls. Short inputs left both
 buffers intact. After entry, the buffers cleared on success, failed fill,
 invalid input, cancellation after inversion and failed conversion. Only an
-entered byte scope cleared its slice. The [test conversion][conversion] uses
-public one-byte residues; BFV witness conversion remains unimplemented.
+entered byte scope cleared its slice. The [test conversion][tests] uses
+public one-byte residues. See the [BFV checks](arithmetic.md) for signed
+quotients and the Small noise split.
 
 ## Setup and reuse
 
@@ -132,9 +133,9 @@ the full vectors internally and returned the coefficient count.
 [butterflies]: https://github.com/gnosisguild/fhe.rs/blob/e454a38f4425176ba828f46682bddf68d86ea45a/crates/fhe-math/src/ntt/native.rs#L260-L325
 [lock]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/Cargo.lock#L5270-L5293
 [v1]: https://github.com/theinterfold/interfold/blob/f9651a2a8286e9f22043233615f53d39f5b93284/crates/bfv/params/src/constants.rs#L119-L139
-[tests]: ../../crates/math/src/rns/tests/poly.rs#L532-L629
-[size]: ../../crates/math/src/rns/poly.rs#L53-L76
-[temporary]: ../../crates/math/src/rns/poly/ntt.rs#L57-L92
-[conversion]: ../../crates/math/src/rns/tests/poly.rs#L796-L932
+[tests]: ../../crates/math/src/rns/tests/poly.rs
+[size]: ../../crates/math/src/rns/poly.rs
+[temporary]: ../../crates/math/src/rns/poly/ntt.rs
+[bases]: ../../crates/math/src/rns/tests/rns.rs
 [probe]: https://github.com/theinterfold/plico/issues/23
 [vm]: https://github.com/openvm-org/openvm/tree/05f3b73e7294fbb6d38155abafc98f1fe2bcfb73

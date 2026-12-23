@@ -7,11 +7,16 @@ using it incorrectly is difficult.
 
 ## Workspace
 
-- [`plico-math`](crates/math) supports checked modular arithmetic, polynomial addition
-  and negacyclic multiplication on borrowed slices for [public inputs only](SECURITY.md).
-- [`plico-bfv`](crates/bfv) is a scaffold for BFV operations, their witnesses and commitments.
+Use both crates with [public inputs only](SECURITY.md).
 
-See the [design decisions](docs/architecture/decisions.md) for how the crates fit together.
+- [`plico-math`](crates/math) provides checked modular arithmetic, exact RNS projection
+  and modular or bounded integer negacyclic products on borrowed slices.
+- [`plico-bfv`](crates/bfv) provides exact decoding and tensor scaling, plus sampling,
+  dealing, share encryption and recovery for public fixtures. The application supplies
+  randomness, authenticated inputs and persistent state.
+
+See the [design decisions](docs/architecture/decisions.md) and
+[arithmetic checks and benchmarks](docs/qualification/arithmetic.md).
 
 ## Checking a change
 
@@ -25,6 +30,10 @@ cargo test --workspace --locked --release
 
 Check the [origin of new dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
 before fetching or using them.
+
+For a focused replay, run `bash qualify exact decode.midpoint` from the root.
+`bash qualify help` lists the other [public fixture checks](docs/qualification/arithmetic.md#reproduce-the-checks)
+and `bash qualify metrics main` compares the working tree with `main`.
 
 ## The Plico Book
 

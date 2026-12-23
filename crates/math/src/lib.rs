@@ -6,5 +6,6 @@
 
 #![no_std]
 
-/// Modular arithmetic, coefficient addition and negacyclic transforms for public inputs.
+/// Modular arithmetic, polynomial operations, exact projection and bounded
+/// integer products for public inputs.
 pub mod rns;

@@ -1,0 +1,55 @@
+tensor setup                  0.574792 ms [572333, 572709, 574792, 579292, 597875]
+projection setup              0.000458 ms [416, 458, 458, 459, 500]
+Q -> P centered               1.370792 ms [1357333, 1358625, 1370792, 1378000, 1395208]
+Q -> P canonical              1.326667 ms [1318792, 1321875, 1326667, 1327417, 1353625]
+tensor                       24.114834 ms [23813667, 23923791, 24114834, 24169625, 24216083]
+fork NTT tensor              17.858958 ms [17324625, 17569959, 17858958, 18396792, 18501625]
+fork coeff tensor            19.448709 ms [19253709, 19447417, 19448709, 19490417, 19493917]
+full tensor exact mismatches 0, reference differences 0/294912
+component 0, limb 0, X^0: exact 32768, reference 4503599637168129
+component 0, limb 1, X^0: exact 32768, reference 4503599635595265
+component 0, limb 2, X^0: exact 32768, reference 4503599634612225
+component 0, limb 3, X^0: exact 32768, reference 4503599634546689
+component 0, limb 4, X^0: exact 32768, reference 4503599633956865
+component 0, limb 5, X^0: exact 32768, reference 4503599632580609
+midpoint tensor exact mismatches 0, reference differences 6/294912
+two-prime setup               0.096875 ms [88792, 90250, 96875, 100500, 106125]
+C3 1000 admissions            0.009500 ms [9458, 9459, 9500, 9625, 9625]
+C3 prepare and clear          0.233208 ms [225875, 229875, 233208, 235833, 236083]
+C3 exact + quotient           0.773000 ms [764709, 769792, 773000, 776458, 779541]
+C3 prepared + quotient        0.548458 ms [535000, 544292, 548458, 551541, 563084]
+C3 V1 exact + quotient        4.668291 ms [4650375, 4662958, 4668291, 4748875, 4787250]
+C3 V1 quadratic + quotient   150.373875 ms [149948250, 150163958, 150373875, 150486458, 151097000]
+C6 1000 admissions            0.009709 ms [9459, 9459, 9709, 9916, 10584]
+C6 prepare and clear          0.230833 ms [227500, 228542, 230833, 234292, 238083]
+C6 exact + quotient           0.794625 ms [777542, 782208, 794625, 805333, 806042]
+C6 prepared + quotient        0.552333 ms [540000, 541250, 552333, 558666, 579792]
+C6 V1 exact + quotient        5.019000 ms [5006125, 5013500, 5019000, 5157625, 5158375]
+C6 V1 quadratic + quotient   150.159375 ms [149933292, 150047875, 150159375, 150296500, 151211583]
+Horner only                   8.805875 ms [8580000, 8728958, 8805875, 8874125, 8884708]
+Horner + writes               9.734125 ms [9714958, 9729709, 9734125, 9764875, 9799917]
+local SK deal                32.035292 ms [31236625, 31732750, 32035292, 32114292, 32297208]
+SK sample + evidence          1.758459 ms [1747958, 1755875, 1758459, 1768042, 1773375]
+SK masks + Horner + write    30.087458 ms [29541042, 30048041, 30087458, 30472667, 30526500]
+SK: 1867776 serial and parallel residues matched
+SK clear                      0.061292 ms [60750, 61291, 61292, 61500, 63958]
+reference SK deal           804.320500 ms [797115708, 804005000, 804320500, 804598125, 811707125]
+reference SK sample + evidence     0.414375 ms [390667, 409333, 414375, 428875, 472916]
+reference SK split + write   797.212250 ms [792212709, 795525916, 797212250, 797757291, 800901750]
+reference SK clear            0.057250 ms [55125, 56292, 57250, 58666, 66250]
+local noise deal             41.289209 ms [40346167, 40970167, 41289209, 41414416, 41807792]
+noise sample + evidence      10.776417 ms [10747541, 10758083, 10776417, 10800167, 10803625]
+noise masks + Horner + write    30.148708 ms [29878583, 29932042, 30148708, 30179667, 30314958]
+noise: 1867776 serial and parallel residues matched
+C2b matched 16384 splits + 98304 signed quotients
+noise clear                   0.075209 ms [72375, 72958, 75209, 76750, 76792]
+reference noise deal        839.587792 ms [837311791, 839178709, 839587792, 839714125, 845195459]
+reference noise sample + evidence    40.796000 ms [40499750, 40499875, 40796000, 41123166, 41145500]
+reference noise split + write   798.406500 ms [790902791, 798252334, 798406500, 800262666, 800476458]
+reference noise clear         0.056583 ms [55958, 56125, 56583, 68000, 68750]
+weight setup                  0.005292 ms [5125, 5208, 5292, 5333, 5375]
+interpolate + bind            0.740458 ms [732667, 735667, 740458, 746750, 747583]
+decode                        0.797167 ms [783125, 788625, 797167, 801208, 850916]
+recover + decode              1.647833 ms [1612000, 1645250, 1647833, 1655417, 1668625]
+fork recover + decode      1548.934625 ms [1545586750, 1546612083, 1548934625, 1550033875, 1555295250]
+C7 0,b-1,b,b+1,Q-1: exact [0, 32768, 32768, 32769, 0], reference [0, 32769, 32769, 32769, 0]

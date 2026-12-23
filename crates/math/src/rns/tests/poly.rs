@@ -83,8 +83,9 @@
 extern crate alloc;
 
 use crate::rns::{
-    Modulus, NegacyclicNtt, Ntt, Poly, PolyError, Ring, with_temporary_bytes,
-    with_temporary_residues,
+    Modulus, NegacyclicNtt, Ntt, Poly, PolyError, Ring,
+    tests::{AUXILIARY, THRESHOLD, TRANSPORT},
+    with_temporary_bytes, with_temporary_residues,
 };
 use alloc::{vec, vec::Vec};
 
@@ -142,11 +143,11 @@ fn signed_product(a: &[u64], b: &[u64], q: u64) -> Vec<u64> {
 
 fn reject_transform(ring: Ring<'_>, roots: &[u64], len: usize, expected: PolyError) {
     let mut table = vec![u64::MAX; len];
-    assert_eq!(
-        NegacyclicNtt::new(ring, roots, &mut table).err(),
-        Some(expected)
-    );
-    assert!(table.iter().all(|&x| x == u64::MAX));
+    let error = NegacyclicNtt::new(ring, roots, &mut table).err();
+    assert_eq!(error, Some(expected), "roots={roots:?}, table length={len}");
+
+    let unchanged = table.iter().all(|&x| x == u64::MAX);
+    assert!(unchanged, "table modified: len={len}, roots={roots:?}");
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn imports_require_exact_length_and_canonical_residues_in_each_limb() {
 
 #[test]
 fn addition_matches_integer_arithmetic_in_each_limb() {
-    let moduli = [2, 17, 4_503_599_637_200_897, (1 << 62) - 1];
+    let moduli = [2, 17, THRESHOLD[0].0, (1 << 62) - 1];
     let basis = moduli.map(modulus);
     let ring = Ring::new(8, &basis).unwrap();
     let mut dst = [0; 32];
@@ -328,18 +329,18 @@ fn transform_setup_checks_all_public_parameters_before_filling_the_table() {
     let basis = [17, 97].map(modulus);
     let ring = Ring::new(8, &basis).unwrap();
     // 9 is a primitive eighth root mod 17. Degree four is valid but unsupported.
-    reject_transform(
-        Ring::new(4, &basis[..1]).unwrap(),
-        &[9],
-        4,
-        UnsupportedDegree,
-    );
+    let small = Ring::new(4, &basis[..1]).unwrap();
+    reject_transform(small, &[9], 4, UnsupportedDegree);
+
     for roots in [&[3][..], &[3, 18, 18]] {
         reject_transform(ring, roots, 16, WrongLength);
     }
-    for len in [15, 17] {
+    // Two limbs require exactly 16 words. Checking only divisibility by
+    // the degree would also accept a missing or extra limb.
+    for len in [0, 8, 15, 17, 24] {
         reject_transform(ring, &[3, 18], len, WrongLength);
     }
+
     for root in [0, 1, 96, 18 * 18 % 97, 97, 97 + 18, u64::MAX] {
         reject_transform(ring, &[3, root], 16, InvalidRoot);
     }
@@ -531,30 +532,9 @@ fn small_transforms_match_direct_evaluation_and_signed_convolution() {
 
 #[test]
 fn profile_and_auxiliary_transforms_match_the_ordered_points_and_dense_products() {
-    // Secure-16384 threshold and transport bases: Interfold f9651a2a8286e9f22043233615f53d39f5b93284,
-    // crates/bfv/params/src/constants.rs:119–139. Roots are slot zero of the image of X
-    // from fhe.rs e454a38f4425176ba828f46682bddf68d86ea45a, native NttOperator.
-    let threshold = [
-        (4_503_599_637_200_897, 3_026_062_590_873_944),
-        (4_503_599_635_628_033, 2_970_766_075_829_508),
-        (4_503_599_634_644_993, 2_756_347_022_816_665),
-        (4_503_599_634_579_457, 4_426_111_538_498_088),
-        (4_503_599_633_989_633, 2_868_419_873_825_081),
-        (4_503_599_632_613_377, 48_836_000_708_790),
-    ];
-    let transport = [
-        (18_014_398_510_661_633, 16_914_711_519_538_200),
-        (18_014_398_511_382_529, 2_212_550_988_622_070),
-    ];
-    // Largest primes ≡ 1 mod 32768 below 2⁶⁰ and 2⁶². Test inputs only.
-    let auxiliary = [
-        (1_152_921_504_606_748_673, 678_811_270_598_863_908),
-        (1_152_921_504_606_683_137, 707_348_609_015_414_710),
-        (1_152_921_504_606_584_833, 729_819_501_508_738_048),
-        (1_152_921_504_605_962_241, 867_843_224_812_317_591),
-        (1_152_921_504_604_979_201, 1_093_853_472_590_820_492),
-        (1_152_921_504_600_260_609, 947_855_293_421_402_106),
-    ];
+    // Changing the primitive root permutes the evaluation slots
+    // while leaving coefficient products unchanged.
+    // Include the largest primes ≡ 1 mod 32768 below 2⁶².
     let wide = [
         (4_611_686_018_427_322_369, 2_345_371_300_585_259_610),
         (4_611_686_018_427_289_601, 2_639_596_955_355_902_086),
@@ -562,7 +542,7 @@ fn profile_and_auxiliary_transforms_match_the_ordered_points_and_dense_products(
     ];
 
     let n = 16_384;
-    for params in [&threshold[..], &transport, &auxiliary, &wide] {
+    for params in [&THRESHOLD[..], &TRANSPORT, &AUXILIARY, &wide] {
         let basis: Vec<_> = params.iter().map(|&(q, _)| modulus(q)).collect();
         let roots: Vec<_> = params.iter().map(|&(_, root)| root).collect();
         let ring = Ring::new(n, &basis).unwrap();
@@ -929,4 +909,79 @@ fn temporary_product_clears_during_unwinding() {
         assert_eq!(right, [0; 9]);
         assert_eq!(staging, if during_fill { [0xa5; 10] } else { [0; 10] });
     }
+}
+
+#[test]
+fn addition_reaches_the_second_half_of_every_limb() {
+    // Adding the index to 492 puts 500 and 501 on either side of Q/2.
+    // A loop capped at eight words would miss both.
+    let moduli = [7, 11, 13];
+    let basis = moduli.map(modulus);
+    let ring = Ring::new(16, &basis).unwrap();
+    let mut dst: [u64; 48] = core::array::from_fn(|i| 492 % moduli[i / 16]);
+    let src: [u64; 48] = core::array::from_fn(|i| (i % 16) as u64 % moduli[i / 16]);
+    let mut sum = ring.import_coeffs_mut(&mut dst).unwrap();
+    sum.try_add_assign(&ring.import_coeffs(&src).unwrap())
+        .unwrap();
+
+    for (limb, q) in sum.residues().chunks_exact(16).zip(moduli) {
+        for (j, &value) in limb.iter().enumerate() {
+            assert_eq!(value, (492 + j as u64) % q, "q={q}, j={j}");
+        }
+    }
+}
+
+#[test]
+fn pointwise_squares_are_canonical_before_inversion() {
+    // Set Y = X² so Y⁴ = −1. For A(Y) = 1 + 2Y + 4Y² + Y³,
+    // X·A(Y) takes opposite values at x and −x, so their squares agree.
+    // The roots are 6⁷ mod 113 and 7^((q−1)/16) mod the wide prime.
+    for (q, root) in [
+        (113, 35),
+        (4_611_686_018_427_322_369, 134_280_192_806_676_741),
+    ] {
+        let basis = [modulus(q)];
+        let ring = Ring::new(8, &basis).unwrap();
+        let mut table = [0; 8];
+        let roots = [root];
+        let transform = NegacyclicNtt::new(ring, &roots, &mut table).unwrap();
+        let mut a = [0, 1, 0, 2, 0, 4, 0, 1];
+        let mut b = a;
+        let mut square = forward(ring, &transform, &mut a);
+        let rhs = forward(ring, &transform, &mut b);
+        square.try_mul_assign(&rhs).unwrap();
+
+        // The inverse would accept an extra q in slot 1 of the wide case.
+        for (j, (&value, &x)) in square.residues().iter().zip(rhs.residues()).enumerate() {
+            assert_eq!(value, mul_mod(x, x, q), "q={q}, slot={j}");
+        }
+        // A² = −19 − 4Y + 11Y² + 18Y³, so Y·A² has constant term −18.
+        assert_eq!(
+            square.into_coeffs().residues(),
+            [q - 18, 0, q - 19, 0, q - 4, 0, 11, 0]
+        );
+    }
+}
+
+#[test]
+fn a_copied_evaluation_keeps_its_order_when_adding() {
+    // Both roots satisfy ψ⁸ = −1 but 3³ changes which evaluations get paired.
+    // An orderless copy would allow the wrong sum to reach interpolation.
+    let basis = [modulus(17)];
+    let ring = Ring::new(8, &basis).unwrap();
+    let (mut t, mut u) = ([0; 8], [0; 8]);
+    let first = NegacyclicNtt::new(ring, &[3], &mut t).unwrap();
+    let other = NegacyclicNtt::new(ring, &[10], &mut u).unwrap();
+    let mut a = [1; 8];
+    let mut b = [2; 8];
+    let x = forward(ring, &first, &mut a);
+    let y = forward(ring, &other, &mut b);
+    let mut copy = [9; 8];
+    assert!(x.copy_to(&mut copy[..7]).is_err());
+    assert_eq!(copy, [9; 8]);
+    let mut z = x.copy_to(&mut copy).unwrap();
+    assert!(z.try_add_evaluations(&y).is_err());
+    assert_eq!(z.residues(), x.residues());
+    z.try_add_evaluations(&x).unwrap();
+    assert_eq!(z.into_coeffs().residues(), [2; 8]);
 }

@@ -11,6 +11,8 @@ supply. Keep details about specific consumers with the relevant integration or t
 
 - For new behavior, start with a failing test at the owner's boundary. Check arithmetic
   independently and include a rejection case for each binding.
+- For each arithmetic issue, review upstream tests and fixes.
+  Explain the arithmetic and the mistake each test catches in its comments.
 - Keep each operation, its mathematical statement, witness and tests together. Implement each
   binding once.
 - Pass context and randomness explicitly. No ambient entropy, clocks, environment reads or

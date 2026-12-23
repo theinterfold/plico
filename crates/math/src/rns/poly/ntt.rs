@@ -17,6 +17,11 @@ pub struct NegacyclicNtt<'r> {
 pub type Ntt<'t> = &'t NegacyclicNtt<'t>;
 
 impl<'r> NegacyclicNtt<'r> {
+    /// The ordered ring for which the roots and table were checked.
+    pub fn ring(&self) -> Ring<'r> {
+        self.ring
+    }
+
     /// Supply one canonical primitive `2n`-th root per modulus and exactly
     /// [`Ring::residue_count`] table entries. Requires `n ≥ 8` and prime
     /// `qᵢ ≡ 1 mod 2n`. Rejects invalid inputs before writing to `table`.
@@ -117,16 +122,47 @@ impl<'r, 'a> Poly<'r, Coeff, &'a mut [u64]> {
     }
 }
 
-impl<'r, 'a> Poly<'r, Ntt<'_>, &'a mut [u64]> {
-    /// Multiply matching evaluations in place. Checks all limbs and their
-    /// evaluation order by value before writing to the destination.
-    pub fn try_mul_assign(&mut self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
+impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
+    /// Duplicate checked evaluations in caller-owned storage, retaining their order.
+    pub fn copy_to<'b>(
+        &self,
+        residues: &'b mut [u64],
+    ) -> Result<Poly<'r, Ntt<'t>, &'b mut [u64]>, PolyError> {
+        if residues.len() != self.residues.len() {
+            return Err(PolyError::WrongLength);
+        }
+        residues.copy_from_slice(self.residues);
+        Ok(Poly {
+            ring: self.ring,
+            form: self.form,
+            residues,
+        })
+    }
+
+    /// Add evaluations at identical points before interpolation.
+    pub fn try_add_evaluations(
+        &mut self,
+        rhs: &Poly<'_, Ntt<'_>, &mut [u64]>,
+    ) -> Result<(), PolyError> {
+        self.check_order(rhs)?;
+        self.add_words(rhs.residues());
+        Ok(())
+    }
+
+    fn check_order(&self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
         if self.ring != rhs.ring {
             return Err(PolyError::RingMismatch);
         }
         if self.form.roots != rhs.form.roots {
             return Err(PolyError::OrderMismatch);
         }
+        Ok(())
+    }
+
+    /// Multiply matching evaluations in place. Checks all limbs and their
+    /// evaluation order by value before writing to the destination.
+    pub fn try_mul_assign(&mut self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
+        self.check_order(rhs)?;
         let n = self.ring.degree;
         let left = self.residues.chunks_exact_mut(n);
         let right = rhs.residues.chunks_exact(n);
