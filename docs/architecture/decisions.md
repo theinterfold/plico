@@ -64,7 +64,7 @@ Caller-sized tables and five scratch polynomials avoid storing wide numerators.
 
 ### D20: V1 SAFE
 
-The [V1 bindings](../../crates/bfv/src/v1) adapt the [witness](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/zk/witness/src)
+The [V1 bindings](../../crates/bfv/src/commitments.rs) adapt the [witness](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/zk/witness/src)
 and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
 `sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
 arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
@@ -78,6 +78,6 @@ requires `getrandom` even with defaults off. `Commitments` decodes the public
 table once using temporary allocations, then borrows its 2,944 bytes for each
 hash. On upgrades review the pin and [upstream notice](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/NOTICE)
 under [#4](https://github.com/theinterfold/plico/issues/4). Recheck the 92 constants,
-all four output words and the [commitment vectors](../../crates/bfv/tests/v1.rs).
+all four output words and the [commitment vectors](../../crates/bfv/tests/commitments.rs).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

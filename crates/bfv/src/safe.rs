@@ -127,5 +127,5 @@ impl Packing {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/safe.rs"]
 mod tests;
