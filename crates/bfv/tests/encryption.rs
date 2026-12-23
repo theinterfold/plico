@@ -243,6 +243,94 @@ fn encrypt_and_open_the_same_share() {
     })
 }
 
+#[cfg(feature = "v1")]
+#[test]
+fn one_key_for_twelve_labelled_rows() {
+    use plico_bfv::v1::{Basis, Commitments};
+
+    with_row(|_, ring, row| {
+        let m = |q| Modulus::new(q).unwrap();
+        let fields = [17, 19, 23, 29, 31, 37].map(m);
+        let group = Committee::new(Ring::new(8, &fields).unwrap(), &[3, 1, 4, 2], 3, 2).unwrap();
+        let aux = [193, 241].map(m);
+        let (mut dt, mut pt) = ([0; 16], [0; 16]);
+        let ntt = NegacyclicNtt::new(ring, &[8, 35], &mut dt).unwrap();
+        let aux = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &[3, 44], &mut pt).unwrap();
+        let tx = Transport::new(group, &ntt, &fields[5], &aux, 3).unwrap();
+        let (mut work, mut table) = (vec![0; tx.scratch_words()], vec![0; tx.key_words()]);
+        let h = Commitments::default();
+        let anchor = h.transport_key(ring, row.key).unwrap();
+        let session = [7; 32];
+        let mut checks = 0;
+        tx.with_key(
+            session,
+            3,
+            row.key,
+            &mut table,
+            |s, r, pk| {
+                checks += 1;
+                s == session && r == 3 && h.transport_key(ring, pk) == Ok(anchor)
+            },
+            |key| {
+                for i in 0..12 {
+                    let limb = i % 6;
+                    let kind = if i < 6 {
+                        Sharing::Key
+                    } else {
+                        Sharing::Noise(8)
+                    };
+                    let id = ShareId {
+                        limb: limb as u8,
+                        kind,
+                        ..row.id
+                    };
+                    let message = [fields[limb].value() - 1; 8];
+                    // Labelled public test coins. Equal messages at a limb give
+                    // equal roots across roles, so authenticate the full ID too.
+                    let mut u = [0; 8];
+                    u[i % 8] = if i < 8 { 1 } else { -1 };
+                    let e0 = [i as i8 % 7 - 3; 8];
+                    let e1 = [-e0[0]; 8];
+                    let input = Row {
+                        id,
+                        message: &message,
+                        u: &u,
+                        e0: &e0,
+                        e1: &e1,
+                        ..row
+                    };
+                    let root = h.share_root(group, 3, id.limb, &message, 4)?;
+                    let fresh = |x: &Row<'_>| {
+                        x.id == id
+                            && h.transport_key(ring, x.key) == Ok(anchor)
+                            && h.share_root(group, 3, x.id.limb, x.message, 4) == Ok(root)
+                    };
+                    let capture = |w: Evidence<'_>| {
+                        let [a, b] = [&w.ciphertext[..16], &w.ciphertext[16..]]
+                            .map(|x| ring.import_coeffs(x).unwrap());
+                        let ct = h.ciphertext(Basis::Transport, [&a, &b])?;
+                        Ok((
+                            ct,
+                            w.ciphertext.to_vec(),
+                            w.k1.to_vec(),
+                            w.z.to_vec(),
+                            w.quotients().collect::<Vec<_>>(),
+                        ))
+                    };
+                    let expected = tx.encrypt(&input, &mut work, fresh, capture)?;
+                    let bound = |x: &Row<'_>| x.id == id && x.message == message;
+                    let actual = key.encrypt(session, &input, &mut work, bound, capture)?;
+                    assert_eq!(actual, expected);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(checks, 1);
+        assert!(table.iter().chain(&work).all(|&x| x == 0));
+    })
+}
+
 #[test]
 fn validate_before_authentication_and_bind_the_whole_row() {
     with_row(|tx, _, row| {
