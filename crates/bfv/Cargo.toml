@@ -6,8 +6,22 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+v1 = ["dep:ark-bn254", "dep:ark-ff", "dep:fast-poseidon2", "dep:sha3", "dep:zeroize"]
+
 [dependencies]
 plico-math.workspace = true
+ark-bn254 = { version = "=0.5.0", default-features = false, features = ["scalar_field"], optional = true }
+ark-ff = { version = "=0.5.0", default-features = false, optional = true }
+sha3 = { version = "=0.10.8", default-features = false, optional = true }
+zeroize = { version = "=1.9.2", default-features = false, optional = true }
+
+[dependencies.fast-poseidon2]
+git = "https://github.com/TypiCal25/fast-poseidon2"
+rev = "01c62c346616e5eb3be6f9b74e1e5eea223c20be"
+default-features = false
+features = ["bn254"]
+optional = true
 
 [lints]
 workspace = true

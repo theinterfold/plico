@@ -8,7 +8,10 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
   signed products.
 - [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
   signed values, deals and transports shares, prepares partial decryptions
-  and interpolates a selected quorum.
+  and interpolates a selected quorum. The optional `v1` feature computes
+  [SAFE commitments](crates/bfv/src/commitments.rs) to transport keys, share
+  rows, aggregates, ciphertexts and partial decryption prefixes. Construct
+  `v1::Commitments::default()` once and reuse it. Only setup needs an allocator.
 
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of
@@ -34,7 +37,8 @@ bash testing/test.sh       # formatting, check, Clippy, debug and release tests,
 bash testing/test.sh full  # also run the large cases in release mode
 ```
 
-Run `full` before pushing. Pull requests use the fast checks. Pushes to `main`
+Both modes check the default build and test all features. Run `full` before
+pushing. Pull requests use the fast checks. Pushes to `main`
 or a `v*` tag, published releases and manual runs include the full suite.
 Review the [origin of dependencies and borrowed code](https://github.com/theinterfold/plico/issues/4)
 before use.

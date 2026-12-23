@@ -11,6 +11,9 @@ pub mod opening;
 mod product;
 pub mod sampling;
 pub mod sharing;
+#[cfg(feature = "v1")]
+#[path = "commitments.rs"]
+pub mod v1;
 pub use decode::{decode, decode_words};
 pub use product::CiphertextProduct;
 

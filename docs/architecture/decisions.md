@@ -25,6 +25,7 @@ authenticated records, proof adapters and persistence.
 | D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 | D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
+| D20 | Keep [V1 SAFE](#d20-v1-safe) optional in BFV. | Share public permutation parameters across commitments. Arithmetic callers need no field or hash dependencies. |
 
 ### D9: one reciprocal per modulus
 
@@ -60,5 +61,31 @@ For degree `n` and coefficient bounds `A,B`, two auxiliary primes with product
 compute `r = center_Q(tX)` and reconstruct `(tX−r)/Q` modulo `P`. The middle
 component contains two cross terms. `P > tnQ` covers both after rounding.
 Caller-sized tables and five scratch polynomials avoid storing wide numerators.
+
+### D20: V1 SAFE
+
+The [V1 bindings](../../crates/bfv/src/commitments.rs) adapt the [witness](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/zk/witness/src)
+and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
+`sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
+arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
+normal and build graph grows from two external packages to 49 on Apple ARM
+and 47 on browser WASM. The default graph stays unchanged.
+
+[fast-poseidon2](https://github.com/TypiCal25/fast-poseidon2/tree/01c62c346616e5eb3be6f9b74e1e5eea223c20be)
+supplies the BN254 width-four permutation and constants with `std` disabled.
+On x86-64 it [enables `ark-ff/asm`](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/Cargo.toml#L19-L22).
+The [generated field code](https://github.com/arkworks-rs/algebra/blob/7ad88c46e859a94ab8e0b19fd8a217c3dc472f1c/ff-macros/src/montgomery/mul.rs#L40-L71)
+also requires BMI2, ADX and an `asm` feature in the crate defining the field.
+[`ark-bn254` 0.5.0](https://github.com/arkworks-rs/algebra/blob/df907e8c1601a898c2903ed7ab7bbbb10607f36b/curves/bn254/Cargo.toml#L28-L33)
+declares no such feature, so its scalar multiplication uses Rust. On compatible
+Linux hosts the [full suite](../../testing/test.sh) repeats the V1 vectors with
+both CPU features enabled.
+
+The [TACEO reference](https://github.com/TaceoLabs/eddsa-babyjubjub/blob/4d3e9b43643f5821d1d5a73aebcdd5d697bfa84a/poseidon2/Cargo.toml)
+requires `getrandom` even with defaults off. `Commitments` decodes the public
+table once using temporary allocations, then borrows its 2,944 bytes for each
+hash. On upgrades review the pin and [upstream notice](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/NOTICE)
+under [#4](https://github.com/theinterfold/plico/issues/4). Recheck the 92 constants,
+all four output words and the [commitment vectors](../../crates/bfv/tests/commitments.rs).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
