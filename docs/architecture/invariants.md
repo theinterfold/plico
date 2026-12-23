@@ -9,7 +9,7 @@ Both crates support [public inputs only](../../SECURITY.md). Run
 |---|---|---|
 | A1 | Match degree and ordered moduli by value. | [Restore an equal ring and reject reordered or replaced limbs before writing.][poly] |
 | A2 | Check length and scan every residue for `0 ≤ x < q`. | [Count invalid words across limbs][poly] and [distinguish moduli differing by 2³²][rns]. |
-| A3 | Bound intermediate sums, products and carries before narrowing. | [Compare both reductions and the `q` and `2q` corrections with integer arithmetic.][rns] |
+| A3 | Bound intermediate sums, products and carries before narrowing. | [Compare exact division, both reductions and the `q` and `2q` corrections with integer arithmetic.][rns] |
 | A4 | Keep coefficients and evaluations distinct. Match roots and invert in the original order. | [Reject mixed forms and reordered evaluations. Check signed convolution and direct inversion.][poly] |
 | A5 | Project the canonical or centered representative from an odd, pairwise coprime basis. | [Exhaust small tuples in two orders, including even and shared targets and a wide sum.][projection] |
 | A6 | Decode `⌊(tu+(Q−1)/2)/Q⌋ mod t` for odd `Q` coprime to `t`. Round each ciphertext component once. | [Check both neighbors of every rounding boundary, signed products and both cross terms.][arithmetic] |

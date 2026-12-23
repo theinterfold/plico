@@ -285,9 +285,10 @@ impl<'a> Transport<'a> {
             let (r, buf) = buf.split_at_mut(2 * size);
             let (right, work) = buf[..4 * n].split_at_mut(2 * n);
             for (j, &msg) in row.message.iter().enumerate() {
-                let scaled = u128::from(self.scale) * u128::from(msg);
-                k1[j] = (scaled % u128::from(t)) as u64;
-                z[j] = (scaled / u128::from(t)) as u64;
+                // Both factors are below t, so the carry is below t < 2^62.
+                let (carry, digit) = self.t.div_rem(u128::from(self.scale) * u128::from(msg));
+                k1[j] = digit;
+                z[j] = carry as u64;
             }
             self.product.with_factor(row.u, right, |factor| {
                 for (i, q) in ring.moduli().iter().enumerate() {

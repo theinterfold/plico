@@ -60,6 +60,9 @@ fn check_reduction(q: u64) {
         u128::MAX / q * q,
         u128::MAX,
     ] {
+        // A reciprocal estimate can be one short at an exact multiple.
+        // Correcting only the remainder preserves the message but loses z.
+        assert_eq!(modulus.div_rem(x), (x / q, (x % q) as u64));
         assert_eq!(modulus.reduce(x).into_u64(), (x % q) as u64, "{x} mod {q}");
     }
 }
