@@ -23,8 +23,10 @@ const W: usize = Setup::WORDS;
 const MAX_QUORUM: usize = 10;
 
 /// Caller-authenticated record of exact published bytes. Bind to the dealer
-/// document or [`Reservation::id`]. Store the complete signed payload,
-/// including randomized proofs, before making any bytes available.
+/// document or [`Reservation::id`]. Before sending, store the complete
+/// signed payload, including its manifest, proofs and signatures. Keep
+/// both dealer documents with their key rows and delivery ciphertexts,
+/// or the C6 statement with its full share. Seal private state separately.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Stored {
     pub version: u32,
