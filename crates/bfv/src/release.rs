@@ -22,11 +22,12 @@ type Hash = [u8; 32];
 const W: usize = Setup::WORDS;
 const MAX_QUORUM: usize = 10;
 
-/// Caller-authenticated record of exact published bytes. Bind to the dealer
-/// document or [`Reservation::id`]. Before sending, store the complete
-/// signed payload, including its manifest, proofs and signatures. Keep
-/// both dealer documents with their key rows and delivery ciphertexts,
-/// or the C6 statement with its full share. Seal private state separately.
+/// Caller-authenticated record of exact published bytes. Bind the signed
+/// PK and RLK documents, manifest and labelled C3 deliveries together to
+/// [`Contribution::document`](super::fixture::Contribution::document).
+/// Bind the signed C6 statement and full share to [`Reservation::id`].
+/// Store all proof and signature bytes before sending. Seal private state
+/// separately.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Stored {
     pub version: u32,

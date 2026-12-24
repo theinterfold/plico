@@ -263,10 +263,12 @@ Interfold persists the final bytes before sending. Include every signature,
 randomized proof and public input in the corresponding publication:
 
 - **Dealer:** pin the ceremony, versions, ordered committee and frozen C0
-  keys and routes before drawing. Save both contribution documents together:
-  PK, D0 and D2 rows, the common ephemeral commitment, both C2 distributions'
-  commitments, labelled C3 ciphertexts and the delivery manifest. Keep local
-  shares sealed separately. Proof placeholders never become deliveries.
+  keys and routes before drawing. Save the signed PK and RLK documents
+  together with the delivery manifest and labelled C3 ciphertexts. Preserve
+  the PK, D0 and D2 rows, common ephemeral commitment and commitments for
+  both C2 distributions. One `Contribution::document()` digest binds this
+  dealer's ordered commitments. Keep local shares sealed separately.
+  Proof placeholders never become deliveries.
 - **Opening:** save the reservation, accepted manifest and authorization
   record with the exact output bytes and receipt. Preserve the full share
   and signed C6 statement, including the C4 anchors, full digest and prefix
