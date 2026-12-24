@@ -142,6 +142,34 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
                 }
                 assert_eq!(got, &coeffs[..8]);
                 assert_eq!(work, [0; 19]);
+                // Residue 110 represents −3 mod 113. A canonical lift in
+                // place of centering would spoil the exact signed product.
+                let residues = left.map(|x| x.rem_euclid(113) as u64);
+                let poly = ring.import_coeffs(&residues)?;
+                got.clear();
+                work.fill(99);
+                factor.multiply_limb(&poly, 0, &mut work, |x| {
+                    got.push(x);
+                    Ok(())
+                })?;
+                assert_eq!(got, &coeffs[..8]);
+                assert_eq!(work, [0; 19]);
+                assert!(
+                    factor
+                        .multiply_limb(&poly, 1, &mut work, |_| panic!())
+                        .is_err()
+                );
+                assert!(
+                    factor
+                        .multiply_limb(&poly, 0, &mut work[..15], |_| panic!())
+                        .is_err()
+                );
+                let other = ntt.ring().import_coeffs(&[0; 16])?;
+                assert!(
+                    factor
+                        .multiply_limb(&other, 0, &mut work, |_| panic!())
+                        .is_err()
+                );
             }
             let mut work = [33; 16];
             for (n, len) in [(7, 16), (8, 15)] {

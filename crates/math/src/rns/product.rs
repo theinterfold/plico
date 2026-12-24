@@ -296,6 +296,27 @@ impl<'r> BoundedProduct<'r> {
 }
 
 impl PreparedFactor<'_> {
+    /// As [`Self::multiply`], taking one centered limb of an already checked
+    /// polynomial. This avoids copying the limb to a signed conversion buffer.
+    pub fn multiply_limb(
+        &self,
+        left: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        limb: usize,
+        scratch: &mut [u64],
+        emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        if left.ring() != self.context.ciphertext {
+            return Err(PolyError::RingMismatch);
+        }
+        if scratch.len() < self.context.operand_words() {
+            return Err(PolyError::WrongLength);
+        }
+        let coefficients = left.centered_limb(limb)?;
+        with_temporary_residues(scratch, |work| {
+            self.context.lift(self.product(coefficients, work)?, emit)
+        })
+    }
+
     /// Emit exactly `n` coefficients in ascending order on success. A consumer
     /// error stops delivery. Callers own any retained prefix and both inputs.
     /// Supply another `mn` words; after length checks the full slice is cleared.

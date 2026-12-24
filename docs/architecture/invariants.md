@@ -20,6 +20,7 @@ Both crates support [public inputs only](../../SECURITY.md). Run
 | A11 | Deal row `r` to `coordinates[r]−1`. Check the selected quorum and verify all shares before interpolating at original `id+1`. | [Reject duplicate, foreign or mismatched shares][sharing] and [recover after decryption in reverse arrival order][roundtrip]. |
 | A12 | Clear stored scalars on drop and admitted scratch on return, error or unwinding. Consume a reserved noise owner once. | [Check scalar drop][rns], [slice tails and unwinding][poly], [stopped delivery][bounded], [cancelled key preparation][encryption], [failed consumption][opening], [cancelled reservations and prefix hashing][decryption] and [compile-time rejection of reuse][owner]. |
 | A13 | Bind each V1 SS configuration to its statement, committee rules, noise split and ordered setup. Require a canonical seeded v3 envelope and its combined commitment before lending row zero. | Check [public samples][poly], [profiles and restored requests](../../crates/bfv/tests/v1_profile.rs), [integer bounds](../../testing/v1-bounds.py), [all twelve polynomials and the key link](../../crates/bfv/tests/v1_key.rs) and [signed tensor scaling in both auxiliary orders][arithmetic]. |
+| A14 | Encrypt once. Keep inspection, proof admission and conditional execution distinct. Admit bounded sums before products; immediately relinearize under the same envelope. | [Check the lifted quotient, failed handoff, second pass, reserialized product and independent limits](../../crates/bfv/tests/v1_execution.rs). |
 
 ## Future requirements
 

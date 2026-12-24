@@ -80,7 +80,7 @@ const ROW: usize = 14 + PAYLOAD;
 pub(super) const PAYLOAD: usize = Setup::WORDS * 53 / 8;
 const PK: &[u8] = b"PK_AGGREGATION";
 
-fn parse(bytes: &[u8]) -> Result<[[&[u8]; L]; 3], Error> {
+pub(super) fn parse(bytes: &[u8]) -> Result<[[&[u8]; L]; 3], Error> {
     if bytes.len() != HEADER.len() + 2 * KSK + L * ROW || !bytes.starts_with(HEADER) {
         return Err(Error::InvalidContext);
     }
@@ -127,6 +127,23 @@ pub(super) fn unpack(bytes: &[u8], out: &mut [u64]) {
         buf[..len].copy_from_slice(&bytes[start..start + len]);
         *word = (u64::from_le_bytes(buf) >> (bit % 8)) & ((1 << 53) - 1);
     }
+}
+
+// Each octet of coefficients ends on a byte boundary. Flush low bytes
+// immediately so the accumulator holds at most 7+53 bits.
+pub(super) fn pack(words: &[u64], bytes: &mut [u8]) {
+    let (mut value, mut bits, mut pos) = (0u64, 0, 0);
+    for &word in words {
+        value |= word << bits;
+        bits += 53;
+        while bits >= 8 {
+            bytes[pos] = value as u8;
+            value >>= 8;
+            pos += 1;
+            bits -= 8;
+        }
+    }
+    debug_assert_eq!((pos, bits), (bytes.len(), 0));
 }
 
 #[test]
