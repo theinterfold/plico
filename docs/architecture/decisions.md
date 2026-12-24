@@ -313,10 +313,24 @@ length to check and avoids advancing two independent chunk iterators.
 ### D31: native resource limits
 
 The [release test](../../crates/bfv/tests/arithmetic.rs) measures V1
-commitment setup, a Small square and decoding on one thread. Use the
-pinned Rust toolchain, all features and default release flags on 64-bit
+commitment setup, a Small square, decoding and
+[two witness paths](../../crates/bfv/tests/arithmetic/witness.rs) on one
+thread. Use the pinned Rust toolchain, all features and default release flags on 64-bit
 Linux or macOS. Count allocation requests inside each operation and size
 caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
+
+C3 authenticates and prepares one recipient key. For each of six rows it
+fills the message, samples coins, computes the share root, authenticates
+the row and encrypts it. C6 checks the full ciphertext and both aggregates,
+reserves a fresh synthetic slot and hashes the full share and its prefix.
+Both use two 62-bit auxiliary primes and count evidence checks and cleanup
+through success and late cancellation.
+
+Prepare plans, transform tables, the C3 key and its commitment, and C6
+inputs and application records before counting. The C3 scratch and key
+limits exclude the caller's four preallocated row buffers (288 KiB for
+message, ephemeral and two errors). Neither path counts caller witness
+conversion, storage or proofs.
 
 [allocation-counter 0.8.1](https://github.com/fornwall/allocation-counter/tree/97fedeb4fcc7d307461f2b643d6dcf29bc3a5a9e)
 is a test dependency (MIT or Apache-2.0) with no dependencies of its own.

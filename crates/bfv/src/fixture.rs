@@ -20,6 +20,7 @@ pub use generation::{Component, Contribution, DealerWork, Event, KeyRow, Link};
 use plico_math::rns::{BoundedProduct, NegacyclicNtt, Ntt, PolyError, with_temporary_residues};
 pub use recovery::{Accepted, Candidate, Recipient, Recovered, RecoveredRow};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 type Hash = [u8; 32];
 const W: usize = Setup::WORDS;
@@ -102,13 +103,23 @@ impl C0<'_> {
     }
 }
 
-/// Both centered components and the C0 commitment. The caller retains
-/// and clears the generated transport secret and any copies.
+/// Both centered components and the C0 commitment. The caller clears any
+/// copies made here, even if delivery fails.
 pub struct C0Evidence<'a> {
     pub owner: u8,
     pub secret: &'a [i64],
     pub key: [&'a [i64]; 2],
     pub commitment: Hash,
+}
+
+// Recovery needs the original output after a successful C0 handoff.
+// Until then guard the caller's slice in place, without a second copy.
+struct PendingSecret<'a>(&'a mut [i64]);
+
+impl Drop for PendingSecret<'_> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
 }
 
 pub struct Fixture<'a> {
@@ -271,7 +282,10 @@ impl<'a> Fixture<'a> {
     }
 
     /// Generate a labelled transport pair. Supply `4*n` signed words for
-    /// `(b,a)` and `n` for the secret. Discard both on failure.
+    /// `(b,a)` and `n` for the secret. Invalid owner or lengths leave both
+    /// untouched. After admission, failure or unwinding clears the secret.
+    /// The caller discards the public key on error and clears the retained
+    /// secret after successful use.
     pub fn c0<'b>(
         &self,
         owner: u8,
@@ -287,8 +301,9 @@ impl<'a> Fixture<'a> {
         {
             return Err(Error::InvalidContext);
         }
+        let mut pending = PendingSecret(secret);
         let job = self.c0_job(owner);
-        for (j, s) in secret.iter_mut().enumerate() {
+        for (j, s) in pending.0.iter_mut().enumerate() {
             *s = small(&job, Purpose::Secret, j, draw)?;
         }
         let ring = self.profile.transport();
@@ -296,16 +311,17 @@ impl<'a> Fixture<'a> {
         let seed = hash(&[&job, b"a"]);
         with_temporary_residues(work, |work| {
             self.expand_a(seed, a, work)?;
-            self.c0_coefficients(&job, secret, a, work, |i, x| b[i] = x)
+            self.c0_coefficients(&job, pending.0, a, work, |i, x| b[i] = x)
         })?;
         let key = [&*b, &*a];
         let commitment = self.hashes.transport_key(ring, key)?;
         emit(C0Evidence {
             owner,
             key,
-            secret,
+            secret: pending.0,
             commitment,
         })?;
+        pending.0 = &mut [];
         Ok(C0 {
             record: C0Record {
                 context: self.context,
