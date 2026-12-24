@@ -4,3 +4,10 @@ small-square.requests 0
 small-square.scratch-bytes 3145776
 small-decode.requests 0
 small-decode.scratch-bytes 786704
+small-c3-pass.requests 0
+small-c3-cancel.requests 0
+small-c3.scratch-bytes 1835008
+small-c3.key-bytes 1048576
+small-c6-open.requests 0
+small-c6-cancel.requests 0
+small-c6.scratch-bytes 2883584
