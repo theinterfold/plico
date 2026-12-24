@@ -43,7 +43,23 @@ impl<'a> Opening<'a> {
         committee: Committee<'a>,
         slot: Slot,
         target: [u8; 32],
-        noise: &'a mut [u64],
+        mut noise: &'a mut [u64],
+        reserve: impl FnOnce(Slot, [u8; 32], &[u64]) -> bool,
+    ) -> Result<Self, Error> {
+        let owner = Self::reserve_from(committee, slot, target, &mut noise, reserve)?;
+        // Raw restored words still need validation. Checked aggregates have
+        // already imported the same exclusively borrowed slice.
+        let _ = owner.ring.import_coeffs(owner.noise)?;
+        Ok(owner)
+    }
+
+    // Take the buffer only after authorization. On refusal or unwinding the
+    // original owner still has the full slice and its cleanup responsibility.
+    pub(crate) fn reserve_from<'noise: 'a>(
+        committee: Committee<'a>,
+        slot: Slot,
+        target: [u8; 32],
+        noise: &mut &'noise mut [u64],
         reserve: impl FnOnce(Slot, [u8; 32], &[u64]) -> bool,
     ) -> Result<Self, Error> {
         let ring = committee.ring;
@@ -55,14 +71,12 @@ impl<'a> Opening<'a> {
         if !reserve(slot, target, noise) {
             return Err(Error::Unavailable);
         }
-        let owner = Self {
+        Ok(Self {
             slot,
             target,
             ring,
-            noise,
-        };
-        ring.import_coeffs(owner.noise).map(|_| ())?;
-        Ok(owner)
+            noise: core::mem::take(noise),
+        })
     }
 
     /// Consume before starting workers. Only the scoped borrow can be shared.

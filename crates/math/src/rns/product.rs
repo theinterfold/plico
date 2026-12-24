@@ -17,6 +17,12 @@ pub struct PreparedFactor<'a> {
     right: Poly<'a, Ntt<'a>, &'a mut [u64]>,
 }
 
+/// One public left operand per ciphertext limb, in the original order.
+pub struct PreparedLeft<'a> {
+    context: &'a BoundedProduct<'a>,
+    evaluations: &'a [u64],
+}
+
 impl<'r> BoundedProduct<'r> {
     /// Require two auxiliary primes coprime to every ciphertext limb, at the
     /// same degree `n`. Their product must exceed `2n·left_bound·right_bound`.
@@ -43,6 +49,8 @@ impl<'r> BoundedProduct<'r> {
         if bound > (product / 2) / (aux.degree() as u128) {
             return Err(PolyError::InsufficientWindow);
         }
+        // Start the lift with the smaller prime, regardless of transform order.
+        let (p, q) = if p.q < q.q { (p, q) } else { (q, p) };
         let inverse = q.invert_public(p.q).ok_or(PolyError::InvalidBasis)?;
         Ok(Self {
             ciphertext,
@@ -77,6 +85,27 @@ impl<'r> BoundedProduct<'r> {
             }
         }
         ring.import_coeffs_mut(words)?.into_ntt(self.transform)
+    }
+
+    /// Transform each signed public limb separately in both auxiliary primes.
+    /// Supply `nk` coefficients and `2nk` storage words. The caller owns and
+    /// clears the storage, including partially written output on failure.
+    pub fn prepare_left<'a>(
+        &'a self,
+        left: &[i64],
+        storage: &'a mut [u64],
+    ) -> Result<PreparedLeft<'a>, PolyError> {
+        let n = self.ciphertext.degree();
+        if left.len() != self.ciphertext.residue_count() || storage.len() != 2 * left.len() {
+            return Err(PolyError::WrongLength);
+        }
+        for (src, dst) in left.chunks_exact(n).zip(storage.chunks_exact_mut(2 * n)) {
+            let _ = self.prepare(src.iter().copied(), self.bounds[0], dst)?;
+        }
+        Ok(PreparedLeft {
+            context: self,
+            evaluations: storage,
+        })
     }
 
     /// Supply `n` signed coefficients and at least `2n` scratch words.
@@ -149,23 +178,68 @@ impl PreparedFactor<'_> {
         })
     }
 
+    /// As [`Self::multiply`], using one previously transformed public limb.
+    /// The lifting window must cover its original bound. Neither operand changes.
+    pub fn multiply_prepared(
+        &self,
+        left: &PreparedLeft<'_>,
+        limb: usize,
+        scratch: &mut [u64],
+        emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        let len = self.context.transform.ring().residue_count();
+        if scratch.len() < len {
+            return Err(PolyError::WrongLength);
+        }
+        with_temporary_residues(scratch, |work| {
+            if left.context.ciphertext != self.context.ciphertext {
+                return Err(PolyError::RingMismatch);
+            }
+            if left.context.bounds[0] > self.context.bounds[0] {
+                return Err(PolyError::BoundExceeded);
+            }
+            let values = left
+                .evaluations
+                .chunks_exact(len)
+                .nth(limb)
+                .ok_or(PolyError::InvalidBasis)?;
+            let mut a = self.right.copy_to(&mut work[..len])?;
+            a.mul_evaluations(left.context.transform, values)?;
+            self.finish(a, emit)
+        })
+    }
+
     fn product(
         &self,
         left: impl Iterator<Item = i64> + Clone,
         scratch: &mut [u64],
+        emit: impl FnMut(i128) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        let ctx = self.context;
+        let mut a = ctx.prepare(left, ctx.bounds[0], scratch)?;
+        a.try_mul_assign(&self.right)?;
+        self.finish(a, emit)
+    }
+
+    fn finish(
+        &self,
+        a: Poly<'_, Ntt<'_>, &mut [u64]>,
         mut emit: impl FnMut(i128) -> Result<(), PolyError>,
     ) -> Result<(), PolyError> {
         let ctx = self.context;
         let ring = ctx.transform.ring();
-        let mut a = ctx.prepare(left, ctx.bounds[0], scratch)?;
-        a.try_mul_assign(&self.right)?;
         let a = a.into_coeffs();
         let (lo, hi) = a.residues().split_at(ring.degree());
         let (p, q) = (&ring.moduli()[0], &ring.moduli()[1]);
+        let (p, q, lo, hi) = if p.q < q.q {
+            (p, q, lo, hi)
+        } else {
+            (q, p, hi, lo)
+        };
         for (&x, &y) in lo.iter().zip(hi) {
-            // x may exceed q. The digit is (y−x)/p mod q. The lift
-            // x+p·digit is below pq < 2^124 before the signed correction.
-            let diff = y + q.q - q.reduce(u128::from(x)).value;
+            // x < p < q, so y+q−x is in [0,2q). The digit is (y−x)/p
+            // mod q. The lift x+p·digit is below pq < 2^124.
+            let diff = y + q.q - x;
             let digit = q.mul_reduced(diff, ctx.inverse);
             let z = i128::from(x) + i128::from(p.q) * i128::from(digit);
             emit(z - ctx.product * i128::from(z > ctx.product / 2))?;

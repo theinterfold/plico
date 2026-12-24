@@ -26,14 +26,20 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
 - For V1, authenticate the transcript version, ordered basis, session,
   roster, member, role, slot and prefix width separately. Key and noise
   aggregates share a domain. A trailing zero can coincide with padding.
-  Reuse a digest only with the exact authenticated values it committed to.
+  Bind a prepared transport key to the frozen session and check every row.
+  Supply a digest of the exact authorized ciphertext encoding. Reuse it only
+  for those authenticated bytes. Recheck bindings after restore and confirm
+  current authority at reservation.
 
 ## Cleanup
 
 `Residue`, `Lift` and `Split` clear the stored scalar, sampled offset, split
 parts and carry on drop. Dealing clears its polynomial coefficients.
 After a successful reservation, `Opening` clears the borrowed noise on drop,
-including on validation or worker failure. The caller clears refused inputs.
+including on validation or worker failure. Callers of `Opening::reserve`
+clear refused inputs. `v1::Commitments::check_aggregates` takes responsibility
+for noise on entry. `CheckedAggregates` clears it on refusal or cancellation
+and transfers it to `Opening` on success. The caller clears the aggregate key.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
 error or Rust unwinding. This includes conversion bytes, products, projection,

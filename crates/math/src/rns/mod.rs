@@ -6,7 +6,7 @@ mod projection;
 
 use cmov::Cmov;
 pub use poly::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
-pub use product::{BoundedProduct, PreparedFactor};
+pub use product::{BoundedProduct, PreparedFactor, PreparedLeft};
 pub use projection::Projection;
 use zeroize::Zeroize;
 
@@ -140,14 +140,24 @@ impl Modulus {
 
     /// Uses Barrett reduction to map any public `u128` into `[0, q)`.
     pub fn reduce(&self, integer: u128) -> Residue<'_> {
+        Residue {
+            modulus: self,
+            value: self.div_rem(integer).1,
+        }
+    }
+
+    /// Return the exact quotient and canonical remainder of `integer / q`.
+    /// The caller owns both words of the quotient and the remainder.
+    #[inline]
+    pub fn div_rem(&self, integer: u128) -> (u128, u64) {
         // For R = 2¹²⁸ and x = integer, k = floor(x·floor(R/q)/R).
         // Since x/R < 1, rounding R/q down makes k exact or one short.
         let (_, k) = integer.carrying_mul(self.barrett_reciprocal, 0);
         let remainder = self.lazy_remainder(integer as u64, k as u64);
-        Residue {
-            modulus: self,
-            value: self.reduce_once(remainder),
-        }
+        (
+            k + u128::from(remainder >= self.q),
+            self.reduce_once(remainder),
+        )
     }
 
     // Both estimates give 0 ≤ x − k·q < 2q < 2⁶³, so the low words suffice.

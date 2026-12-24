@@ -144,16 +144,16 @@ impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
         &mut self,
         rhs: &Poly<'_, Ntt<'_>, &mut [u64]>,
     ) -> Result<(), PolyError> {
-        self.check_order(rhs)?;
+        self.check_order(rhs.form)?;
         self.add_words(rhs.residues());
         Ok(())
     }
 
-    fn check_order(&self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
+    fn check_order(&self, rhs: Ntt<'_>) -> Result<(), PolyError> {
         if self.ring != rhs.ring {
             return Err(PolyError::RingMismatch);
         }
-        if self.form.roots != rhs.form.roots {
+        if self.form.roots != rhs.roots {
             return Err(PolyError::OrderMismatch);
         }
         Ok(())
@@ -162,10 +162,21 @@ impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
     /// Multiply matching evaluations in place. Checks all limbs and their
     /// evaluation order by value before writing to the destination.
     pub fn try_mul_assign(&mut self, rhs: &Poly<'_, Ntt<'_>, &mut [u64]>) -> Result<(), PolyError> {
-        self.check_order(rhs)?;
+        self.mul_evaluations(rhs.form, rhs.residues())
+    }
+
+    // Both Poly and PreparedLeft retain the checked transform alongside
+    // its canonical evaluations. Never import untrusted words as evaluations.
+    pub(in crate::rns) fn mul_evaluations(
+        &mut self,
+        transform: Ntt<'_>,
+        rhs: &[u64],
+    ) -> Result<(), PolyError> {
+        self.check_order(transform)?;
+        debug_assert_eq!(rhs.len(), self.residues.len());
         let n = self.ring.degree;
         let left = self.residues.chunks_exact_mut(n);
-        let right = rhs.residues.chunks_exact(n);
+        let right = rhs.chunks_exact(n);
         for ((a, b), m) in left.zip(right).zip(self.ring.moduli) {
             for (x, &y) in a.iter_mut().zip(b) {
                 *x = m.mul_reduced(*x, y);

@@ -108,30 +108,114 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
 }
 
 #[test]
+fn prepared_limbs_keep_their_order_and_bounds() {
+    let fields = [m(113), m(193)];
+    let ring = Ring::new(8, &fields).unwrap();
+    let basis = [m(17), m(97)];
+    let aux = Ring::new(8, &basis).unwrap();
+    let (mut table, mut other) = ([0; 16], [0; 16]);
+    let ntt = NegacyclicNtt::new(aux, &[3, 8], &mut table).unwrap();
+    let reversed = NegacyclicNtt::new(aux, &[6, 8], &mut other).unwrap();
+    let ctx = BoundedProduct::new(ring, &ntt, 3, 1).unwrap();
+    let mut inputs = [0; 16];
+    inputs[7] = 3;
+    inputs[8] = -2;
+    let mut storage = [0; 32];
+    assert!(matches!(
+        ctx.prepare_left(&inputs, &mut storage[..31]),
+        Err(PolyError::WrongLength)
+    ));
+    assert!(matches!(
+        ctx.prepare_left(&[4; 16], &mut storage),
+        Err(PolyError::BoundExceeded)
+    ));
+    let prepared = ctx.prepare_left(&inputs, &mut storage).unwrap();
+    let mut scratch = [7; 17];
+    let x = [0, 1, 0, 0, 0, 0, 0, 0];
+    ctx.with_factor(&x, &mut [0; 16], |factor| {
+        // 3X⁷·X wraps to −3; −2·X does not. Revisit limb 0 to detect
+        // an in-place multiplication overwriting the public preparation.
+        for i in [0, 1, 0] {
+            let mut out = vec![];
+            factor.multiply_prepared(&prepared, i, &mut scratch, |v| {
+                out.push(v);
+                Ok(())
+            })?;
+            let mut want = [0; 8];
+            want[i] = [-3, -2][i];
+            assert_eq!(out, want);
+            assert_eq!(scratch, [0; 17]);
+        }
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 2, &mut scratch, |_| panic!()),
+            Err(PolyError::InvalidBasis)
+        );
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 0, &mut scratch[..15], |_| panic!()),
+            Err(PolyError::WrongLength)
+        );
+        scratch.fill(42);
+        assert_eq!(
+            factor.multiply_prepared(&prepared, 1, &mut scratch, |_| Err(PolyError::WrongLength)),
+            Err(PolyError::WrongLength)
+        );
+        assert_eq!(scratch, [0; 17]);
+        Ok(())
+    })
+    .unwrap();
+    // Equal auxiliary primes do not establish ciphertext limb order, root
+    // order or the lifting window. Limb 0 must still belong to modulus 113.
+    let swapped = [m(193), m(113)];
+    for (source, transform, bound) in [
+        (Ring::new(8, &swapped).unwrap(), &ntt, 3),
+        (ring, &reversed, 3),
+        (ring, &ntt, 2),
+    ] {
+        let other = BoundedProduct::new(source, transform, bound, 1).unwrap();
+        scratch.fill(42);
+        assert!(
+            other
+                .with_factor(&x, &mut [0; 16], |f| f.multiply_prepared(
+                    &prepared,
+                    0,
+                    &mut scratch,
+                    |_| panic!()
+                ))
+                .is_err()
+        );
+        assert_eq!(scratch, [0; 17]);
+    }
+}
+
+#[test]
 fn last_pair_of_distinguishable_signed_products() {
     // 17·97 = 2·8·103 + 1. The two constant arrays reach ±824 at X⁷,
     // adjacent residues in the auxiliary basis. A strict check against
     // floor(P/2) would reject both. Raising either bound loses uniqueness.
-    let aux = [m(97), m(17)];
     let ct = [m(113)];
     let ring = Ring::new(8, &ct).unwrap();
     let mut table = [0; 16];
-    let ntt = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &[8, 3], &mut table).unwrap();
-    assert!(BoundedProduct::new(ring, &ntt, 1, 104).is_err());
-    let product = BoundedProduct::new(ring, &ntt, 1, 103).unwrap();
-    product
-        .with_factor(&[103; 8], &mut [0; 16], |factor| {
-            for sign in [-1, 1] {
-                let mut last = 0;
-                factor.multiply(&[sign; 8], &mut [0; 16], |x| {
-                    last = x;
-                    Ok(())
-                })?;
-                assert_eq!(last, 824 * i128::from(sign));
-            }
-            Ok(())
-        })
-        .unwrap();
+    // At +824 the residues are (48,8) in basis (97,17). Using the first
+    // word as a digit modulo 17 without reduction underflows 8+17−48.
+    for (primes, roots) in [([97, 17], [8, 3]), ([17, 97], [3, 8])] {
+        let aux = primes.map(m);
+        let ntt = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &roots, &mut table).unwrap();
+        assert!(BoundedProduct::new(ring, &ntt, 1, 104).is_err());
+        let product = BoundedProduct::new(ring, &ntt, 1, 103).unwrap();
+        product
+            .with_factor(&[103; 8], &mut [0; 16], |factor| {
+                for sign in [-1, 1] {
+                    let mut last = 0;
+                    factor.multiply(&[sign; 8], &mut [0; 16], |x| {
+                        last = x;
+                        Ok(())
+                    })?;
+                    assert_eq!(last, 824 * i128::from(sign));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
 }
 
 #[test]

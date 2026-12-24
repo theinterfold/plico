@@ -18,6 +18,14 @@ words and committee rules. A polynomial stores one contiguous block of
 coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)
 shows how to recover from the shares each recipient decrypted.
 
+[`Transport::with_key`](crates/bfv/src/encryption.rs) prepares a public
+recipient key for several rows. With `v1`, [checked inputs](crates/bfv/src/checked.rs)
+let a caller verify aggregates and an output once, then reserve and open
+with the same borrowed values. Each opening consumes one noise slot. Build
+[`Decryption`](crates/bfv/src/decryption.rs) and size its scratch before
+reserving a slot. Its two auxiliary primes must have product `P > 2n·b²`,
+where `b` is the largest centered coefficient magnitude in the committee ring.
+
 Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms
 require degree `n ≥ 8` and primes congruent to `1` modulo `2n`. The
 [sharing API](crates/bfv/src/sharing.rs) supports up to 255 members and

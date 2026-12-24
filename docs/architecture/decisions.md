@@ -26,6 +26,9 @@ authenticated records, proof adapters and persistence.
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 | D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
 | D20 | Keep [V1 SAFE](#d20-v1-safe) optional in BFV. | Share public permutation parameters across commitments. Arithmetic callers need no field or hash dependencies. |
+| D21 | [Prepare a recipient key](#d21-reuse-a-recipients-public-key) once per distribution. | Each row still needs its own authentication and coins. |
+| D22 | [Keep the scaling carry and start with the smaller prime](#d22-keep-the-exact-message-carry-and-lift-from-the-smaller-prime). | Avoid repeated division and reduction. |
+| D23 | [Borrow checked V1 inputs](#d23-check-v1-inputs-where-they-become-immutable). | Preserve the exact bytes through one authorized opening. |
 
 ### D9: one reciprocal per modulus
 
@@ -87,5 +90,33 @@ table once using temporary allocations, then borrows its 2,944 bytes for each
 hash. On upgrades review the pin and [upstream notice](https://github.com/TypiCal25/fast-poseidon2/blob/01c62c346616e5eb3be6f9b74e1e5eea223c20be/NOTICE)
 under [#4](https://github.com/theinterfold/plico/issues/4). Recheck the 92 constants,
 all four output words and the [commitment vectors](../../crates/bfv/tests/commitments.rs).
+
+### D21: reuse a recipient's public key
+
+For twelve rows under one recipient key, [`Transport::with_key`](../../crates/bfv/src/encryption.rs)
+checks and transforms the two public components once. Each row still authenticates
+its own label and message and transforms fresh coins. For `k` transport limbs,
+`4nk` additional words save `4k` forward prime transforms per subsequent row.
+The caller can prepare once per distribution to keep one share matrix live.
+Use `encrypt` directly for isolated rows.
+
+### D22: keep the exact message carry and lift from the smaller prime
+
+Encryption needs both the quotient and remainder of `(Q mod t)·m` by `t`.
+Correct the existing Barrett estimate once and retain both outputs. To lift
+each exact product from two primes, use the smaller prime's residue first:
+it already fits the larger one. Only the two borrowed views change order.
+The [paired dealer runs](https://github.com/theinterfold/plico/issues/25)
+measure each change separately, including sampling and witness delivery.
+
+### D23: check V1 inputs where they become immutable
+
+[`check_aggregates` and `check_output`](../../crates/bfv/src/checked.rs)
+charge the two aggregate hashes at aggregation and the ciphertext hash and
+byte digest at admission. The owners borrow the exact inputs without copying
+polynomials. A restore repeats the checks. `open_checked` consumes the noise
+owner and asks the caller to confirm current authority and reserve the pair.
+On success the reservation takes the noise buffer. Until then the checked
+owner clears it on every exit. Each opening computes its own share and prefix.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
