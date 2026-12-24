@@ -147,10 +147,11 @@ expect `DuplicateEvidence` for a second proposal under the same chain,
 E3, operator and family after the first consumes that key.
 
 The [V1 signature][signed] covers the chain, E3, family, proof bytes and
-public inputs. The circuit label is unsigned. A bad index alone can
-[exclude a party before verification][prepare] without establishing proof
-failure. If a signed proof fails verification, its label matches its family
-and a required row or component index is missing or out of range, V1
+public signals (inputs and returns). The circuit label is unsigned.
+A bad index alone can [exclude a party before verification][prepare]
+without establishing proof failure. If a signed proof fails verification,
+its label matches its family and a required row or component index is
+missing or out of range, V1
 [assigns the accusation to instance zero][invalid]. This shares row zero's
 accusation ID. Keep the failed bytes distinct and never admit them as row
 zero. The contract rejects instances ≥6 for families 11–13 and ≥12 for
