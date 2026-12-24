@@ -615,22 +615,32 @@ fn micro_dealer_binds_eight_chunks_per_limb() {
         })
         .collect();
     let view = f.freeze(&slots).unwrap();
-    let mut links = vec![Link::default(); view.links()];
-    let record = view
-        .replay(
-            view.id(),
-            3,
-            DealerWork {
-                words: &mut words,
-                factors: &mut vec![0; 3 * n],
-                errors: &mut vec![0; 2 * n],
-            },
-            &mut links,
-            |_| Ok(()),
-        )
-        .unwrap();
+    let mut links = vec![vec![Link::default(); view.links()]; 2];
+    let mut records = Vec::new();
+    for (dealer, links) in [0, 3].into_iter().zip(&mut links) {
+        let record = view
+            .replay(
+                view.id(),
+                dealer,
+                DealerWork {
+                    words: &mut words,
+                    factors: &mut vec![0; 3 * n],
+                    errors: &mut vec![0; 2 * n],
+                },
+                links,
+                |_| Ok(()),
+            )
+            .unwrap();
+        records.push(record);
+    }
     assert_eq!(
-        record.document(),
+        records[1].document(),
         digest("e78592ea8c0d9259e11cc592e869debc7f0fb56be444171db9f7c8b4df568fef")
     );
+    // Minimum has the same rings and takes two documents. The wrong
+    // profile must fail before even asking to authenticate dealer zero.
+    assert!(matches!(
+        view.accept(seeded::publication().session, &records, |_, _| panic!()),
+        Err(Error::InvalidContext)
+    ));
 }
