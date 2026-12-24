@@ -285,4 +285,19 @@ The native prefix binds only the first 50 coefficients per limb. Interpolate
 the full shares at their original coordinates, decode every coefficient and
 reject a nonzero tail. C7 receives the same order and the low 50 coefficients.
 
+### D30: reuse the four tensor inputs
+
+The [product](../../crates/bfv/src/product.rs) reads the four values at
+each evaluation point before replacing three of them with the tensor.
+Both bases use the same operation. The fourth buffer then holds the
+projected remainder. For `k` source and `d` auxiliary primes this takes
+`(4n+1)·max(k,d)` words, saving one polynomial (768 KiB at `n=16384`,
+`k=d=6`). The caller still supplies three output polynomials.
+
+Each product makes ten [projections](../../crates/math/src/rns/projection.rs).
+Scale the triangular weights by the inverse prefix once at setup. Each
+digit after the first then takes one dot product including its input
+residue. Reduce after at most eight terms. This keeps the same table
+size and avoids a second modular product per digit per coefficient.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

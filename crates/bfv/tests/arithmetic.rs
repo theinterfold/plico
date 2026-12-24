@@ -65,6 +65,10 @@ fn multiplication_sizes_tables_from_both_bases() {
     assert!(CiphertextProduct::new(&a, &b, &m(17), &mut table).is_err());
     assert!(CiphertextProduct::new(&a, &b, &m(5), &mut table[1..]).is_err());
     let product = CiphertextProduct::new(&a, &b, &m(5), &mut table).unwrap();
+    // Four live inputs suffice. Their first three slots become the tensor
+    // and the fourth can hold the centered remainder after interpolation.
+    // The seven auxiliary limbs set both sizes here.
+    assert_eq!(product.scratch_words(), 4 * 8 * 7 + 7);
     // Distinct polynomials expose a swapped or omitted cross term.
     let values = [
         [8_i64; 8],
@@ -112,6 +116,44 @@ fn multiplication_sizes_tables_from_both_bases() {
         out,
         exact.map(|x| (5 * x + 8).div_euclid(17).rem_euclid(17) as u64)
     );
+}
+
+#[test]
+fn more_source_limbs_than_auxiliary_limbs() {
+    // Q = 17·97, P = 65537 > 3·8·Q. Now Q sets the scratch size.
+    // Use ±824 across both limbs to catch a projection using one digit.
+    let mut source = Basis::new(8, &[17, 97]);
+    let mut aux = Basis::new(8, &[65537]);
+    let (q, p) = (source.transform(), aux.transform());
+    let mut table = vec![0; CiphertextProduct::table_words(&q, &p).unwrap()];
+    let op = CiphertextProduct::new(&q, &p, &m(3), &mut table).unwrap();
+    let mut work = [91; 4 * 16 + 2];
+    assert_eq!(op.scratch_words(), work.len());
+    let mut out = [92; 48];
+    let mut a = [0; 16];
+    let mut b = [0; 16];
+    let mut expected = [0; 48];
+    // (MX⁷,−MX)(−MX,MX⁷) = M²(1,X²−X⁶,1), since X⁸ = −1.
+    let h = (3 * 824 * 824 + 824) / 1649;
+    for (i, modulus) in [17, 97].into_iter().enumerate() {
+        a[8 * i + 7] = modulus / 2;
+        b[8 * i + 1] = modulus / 2 + 1;
+        expected[8 * i] = h % modulus;
+        expected[16 + 8 * i + 2] = h % modulus;
+        expected[16 + 8 * i + 6] = (modulus - h % modulus) % modulus;
+        expected[32 + 8 * i] = h % modulus;
+    }
+    let [x, y] = [&a, &b].map(|v| q.ring().import_coeffs(v).unwrap());
+    assert_eq!(
+        op.multiply([&x, &y], [&y, &x], &mut out, &mut work[1..]),
+        Err(PolyError::WrongLength)
+    );
+    assert_eq!(out, [92; 48]);
+    assert_eq!(work, [91; 66]);
+    op.multiply([&x, &y], [&y, &x], &mut out, &mut work)
+        .unwrap();
+    assert_eq!(out, expected);
+    assert_eq!(work, [0; 66]);
 }
 
 // M²/Q=(Q−2)/4+1/(4Q) for M=(Q−1)/2. The last term breaks exact

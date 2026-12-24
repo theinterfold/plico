@@ -185,6 +185,34 @@ impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
         self.mul_evaluations(rhs.form, rhs.residues())
     }
 
+    /// Multiply `(self + bZ)(c + dZ)` at each evaluation point. Replace
+    /// `self`, `b`, `c` with the constant, linear and quadratic terms.
+    /// Check all four orders before writing. No extra storage is required.
+    pub fn try_mul_linear(
+        &mut self,
+        b: &mut Poly<'_, Ntt<'_>, &mut [u64]>,
+        c: &mut Poly<'_, Ntt<'_>, &mut [u64]>,
+        d: &Poly<'_, Ntt<'_>, &mut [u64]>,
+    ) -> Result<(), PolyError> {
+        self.check_order(b.form)?;
+        self.check_order(c.form)?;
+        self.check_order(d.form)?;
+        let n = self.ring.degree;
+        let a = self.residues.chunks_exact_mut(n);
+        let b = b.residues.chunks_exact_mut(n);
+        let c = c.residues.chunks_exact_mut(n);
+        let d = d.residues.chunks_exact(n);
+        for ((((a, b), c), d), m) in a.zip(b).zip(c).zip(d).zip(self.ring.moduli) {
+            for i in 0..n {
+                let (x, y, z, w) = (a[i], b[i], c[i], d[i]);
+                a[i] = m.mul_reduced(x, z);
+                b[i] = m.add_canonical_residues(m.mul_reduced(x, w), m.mul_reduced(y, z));
+                c[i] = m.mul_reduced(y, w);
+            }
+        }
+        Ok(())
+    }
+
     // Both Poly and PreparedLeft retain the checked transform alongside
     // its canonical evaluations.
     pub(in crate::rns) fn mul_evaluations(
