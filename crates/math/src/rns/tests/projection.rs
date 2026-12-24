@@ -104,7 +104,38 @@ fn wide_endpoints_use_the_whole_basis() {
 }
 
 #[test]
+fn digit_rows_cross_the_reduction_boundary() {
+    // At M=(Q−1)/2 the centered projection evaluates the digits of Q−1.
+    // At M+1 all shifted digits are zero. Do both across the eighth and
+    // sixteenth digit to catch a lost carry or a misplaced diagonal weight.
+    let primes = [
+        3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61,
+    ];
+    for k in [8, 9, 16, 17] {
+        let basis = &primes[..k];
+        let q = basis.iter().map(|&x| i128::from(x)).product::<i128>();
+        let x = [q / 2, q / 2 + 1, q / 3, 2 * q / 3];
+        let input: Vec<_> = basis
+            .iter()
+            .flat_map(|&p| x.map(|a| (a % i128::from(p)) as u64))
+            .collect();
+        let dst = [2, 101, 61];
+        let actual = project(basis, &dst, 4, &input, true);
+        for (row, m) in actual.chunks_exact(4).zip(dst) {
+            let centered = x.map(|a| if a > q / 2 { a - q } else { a });
+            assert_eq!(row, centered.map(|a| a.rem_euclid(i128::from(m)) as u64));
+        }
+    }
+}
+
+#[test]
 fn weighted_digits_reduce_between_groups() {
+    // At the upper bound, 17 copies of (m−1)² need 129 bits. Each term
+    // is 1 mod m. Deferring reduction to term 17 loses 2¹²⁸ ≡ 16 mod m.
+    let modulus = (1_u64 << 62) - 1;
+    let high = [modulus - 1; 17];
+    assert_eq!(evaluate(&m(modulus), &high, &high), 17);
+
     // Every digit of Q−1 is maximal. The unreduced sum of weighted digits
     // for this destination needs 129 bits. Dropping the carry changes it.
     let q: Vec<_> = (1..=256)

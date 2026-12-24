@@ -23,16 +23,23 @@ fn prefixes(m: &Modulus, basis: &[Modulus], weights: &mut [u64]) -> u64 {
 
 // Each digit and weight is below 2^62, including for a smaller destination.
 // Accumulate at most 8 products plus a reduced carry: 8·2^124+2^62 < 2^128.
-fn evaluate(m: &Modulus, weights: &[u64], digits: &[u64]) -> u64 {
+fn evaluate(m: &Modulus, mut weights: &[u64], mut digits: &[u64]) -> u64 {
     let mut carry = 0;
-    for (ws, ds) in weights.chunks(8).zip(digits.chunks(8)) {
+    loop {
+        let size = digits.len().min(8);
+        let (ws, rest) = weights.split_at(size);
+        let (ds, next) = digits.split_at(size);
         let mut sum = u128::from(carry);
         for (&w, &d) in ws.iter().zip(ds) {
             sum += u128::from(w) * u128::from(d);
         }
         carry = m.reduce(sum).value;
+        if next.is_empty() {
+            return carry;
+        }
+        weights = rest;
+        digits = next;
     }
-    carry
 }
 
 impl<'r> Projection<'r> {
@@ -71,7 +78,14 @@ impl<'r> Projection<'r> {
             }
             let (row, tail) = rest.split_at_mut(i + 1);
             let prefix = prefixes(q, basis, &mut row[..i]);
-            row[i] = q.invert_public(prefix).ok_or(PolyError::InvalidBasis)?;
+            // Write Pᵢ = q₀…qᵢ₋₁. From xᵢ = Σⱼ≤ᵢ Pⱼdⱼ mod qᵢ,
+            // dᵢ = Pᵢ⁻¹xᵢ + Σⱼ<ᵢ (−Pᵢ⁻¹Pⱼ)dⱼ. Scale each weight
+            // once here so the dot product gives dᵢ directly.
+            let inverse = q.invert_public(prefix).ok_or(PolyError::InvalidBasis)?;
+            for weight in &mut row[..i] {
+                *weight = q.mul_reduced(*weight, q.q - inverse);
+            }
+            row[i] = inverse;
             rest = tail;
         }
         // For odd factors, (Q−1)/2 has mixed-radix digits (qᵢ−1)/2.
@@ -134,19 +148,23 @@ impl<'r> Projection<'r> {
         with_temporary_residues(scratch, |digits| {
             let digits = &mut digits[..basis.len()];
             for j in 0..n {
-                let mut rest = self.triangular;
-                for (i, q) in basis.iter().enumerate() {
-                    let (row, tail) = rest.split_at(i + 1);
-                    rest = tail;
+                let shifted = |i: usize, q: &Modulus| {
                     let x = input.residues()[i * n + j];
-                    let x = if centered {
+                    if centered {
                         q.add_canonical_residues(x, q.q / 2)
                     } else {
                         x
-                    };
-                    let low = evaluate(q, &row[..i], &digits[..i]);
-                    // x = low + (q₀…qᵢ₋₁)dᵢ mod qᵢ. Difference in [0,2qᵢ).
-                    digits[i] = q.mul_reduced(x + q.q - low, row[i]);
+                    }
+                };
+                // P₀ = 1. Later rows consume the previous digits and the
+                // current input residue, then overwrite that residue in place.
+                digits[0] = shifted(0, &basis[0]);
+                let mut rest = &self.triangular[1..];
+                for (i, q) in basis.iter().enumerate().skip(1) {
+                    let (row, tail) = rest.split_at(i + 1);
+                    rest = tail;
+                    digits[i] = shifted(i, q);
+                    digits[i] = evaluate(q, row, &digits[..=i]);
                 }
                 let rows = self.targets.chunks_exact(basis.len() + 1);
                 for (i, (m, row)) in self.destination.moduli().iter().zip(rows).enumerate() {

@@ -43,8 +43,8 @@ fn capacity(value: &mut [u64], ring: Ring<'_>, factors: &[u64]) {
     }
 }
 
-// Four forwards, four slot products, one sum and three inverses. The first
-// three buffers hold the result. Copy a₀ once to keep its second use live.
+// Four forwards, four slot products, one sum and three inverses. Read all
+// four inputs at each slot before overwriting the first three with results.
 fn tensor_in(
     ntt: Ntt<'_>,
     work: &mut [u64],
@@ -52,8 +52,7 @@ fn tensor_in(
 ) -> Result<(), PolyError> {
     let ring = ntt.ring();
     let len = ring.residue_count();
-    let (copy, inputs) = work.split_at_mut(len);
-    let mut inputs = inputs.chunks_exact_mut(len);
+    let mut inputs = work.chunks_exact_mut(len);
     let mut forward = |i| {
         let dst = inputs.next().ok_or(PolyError::WrongLength)?;
         fill(i, dst)?;
@@ -63,13 +62,8 @@ fn tensor_in(
     let mut b = forward(1)?;
     let mut c = forward(2)?;
     let d = forward(3)?;
-    let mut low = a.copy_to(copy)?;
-    low.try_mul_assign(&c)?;
-    c.try_mul_assign(&b)?;
-    b.try_mul_assign(&d)?;
-    a.try_mul_assign(&d)?;
-    a.try_add_evaluations(&c)?;
-    for component in [low, a, b] {
+    a.try_mul_linear(&mut b, &mut c, &d)?;
+    for component in [a, b, c] {
         let _ = component.into_coeffs();
     }
     Ok(())
@@ -119,7 +113,7 @@ impl<'a> CiphertextProduct<'a> {
         let scratch = source
             .residue_count()
             .max(aux.residue_count())
-            .checked_mul(5)
+            .checked_mul(4)
             .and_then(|s| s.checked_add(limbs))
             .filter(|&words| words <= isize::MAX as usize / 8)
             .ok_or(PolyError::CapacityExceeded)?;
@@ -134,7 +128,8 @@ impl<'a> CiphertextProduct<'a> {
         })
     }
 
-    /// Five polynomials and one digit per limb of the larger basis.
+    /// Four polynomials and one digit per limb of the larger basis.
+    /// The centered remainder reuses the fourth input after the tensor.
     pub fn scratch_words(&self) -> usize {
         self.scratch
     }

@@ -144,7 +144,57 @@ fn mismatches_reject_before_the_first_write() {
         let before = a.residues().to_vec();
         assert_eq!(a.try_mul_assign(&b), Err(RingMismatch));
         assert_eq!(a.try_add_evaluations(&b), Err(RingMismatch));
+        let (mut c, mut d) = ([3; 16], [4; 16]);
+        let mut c = forward(&t, &mut c);
+        let mut d = forward(&t, &mut d);
+        let saved = [c.residues().to_vec(), d.residues().to_vec()];
+        assert_eq!(a.try_mul_linear(&mut c, &mut d, &b), Err(RingMismatch));
+        assert_eq!(c.residues(), saved[0]);
+        assert_eq!(d.residues(), saved[1]);
         assert_eq!(a.residues(), before);
+    }
+}
+
+#[test]
+fn linear_products_match_the_same_points_before_overwriting_inputs() {
+    let basis = [17, 97].map(m);
+    let ring = Ring::new(8, &basis).unwrap();
+    let mut table = [0; 16];
+    let t = NegacyclicNtt::new(ring, &[3, 18], &mut table).unwrap();
+    let mut other = [0; 16];
+    // Both 18 and −18 have order 16. The same modulus is insufficient:
+    // mixing either evaluation order would change a cross term.
+    let u = NegacyclicNtt::new(ring, &[3, 97 - 18], &mut other).unwrap();
+    let mut changed = [0; 16];
+    let v = NegacyclicNtt::new(Ring::new(8, &basis).unwrap(), &[3, 18], &mut changed).unwrap();
+    for bad in 0..=4 {
+        let mut words: [[u64; 16]; 4] =
+            core::array::from_fn(|i| core::array::from_fn(|j| ((5 * i + j) % 17) as u64));
+        let [a, b, c, d] = &mut words;
+        let plan = |i| if i == bad { &u } else { &t };
+        let mut a = forward(plan(0), a);
+        let mut b = forward(plan(1), b);
+        let mut c = forward(plan(2), c);
+        let d = forward(if bad == 3 { &u } else { &v }, d);
+        let [x, y, z, w] = [&a, &b, &c, &d].map(|p| p.residues().to_vec());
+        let result = a.try_mul_linear(&mut b, &mut c, &d);
+        assert_eq!(d.residues(), w);
+        if bad < 4 {
+            assert_eq!(result, Err(OrderMismatch));
+            assert_eq!(a.residues(), x);
+            assert_eq!(b.residues(), y);
+            assert_eq!(c.residues(), z);
+            continue;
+        }
+        result.unwrap();
+        // (x+yZ)(z+wZ) = xz + (xw+yz)Z + ywZ² at every slot.
+        // Read old values: using a freshly written xz in xw would fail.
+        for i in 0..16 {
+            let q = basis[i / 8].value();
+            assert_eq!(a.residues()[i], x[i] * z[i] % q);
+            assert_eq!(b.residues()[i], (x[i] * w[i] + y[i] * z[i]) % q);
+            assert_eq!(c.residues()[i], y[i] * w[i] % q);
+        }
     }
 }
 
