@@ -3,7 +3,7 @@
 #[path = "../../../testing/fixtures.rs"]
 mod fixtures;
 use fixtures::{Basis, degrees, modulus, primes};
-use plico_math::rns::{BoundedProduct, PolyError, ProductDigits, Ring, SplitProduct};
+use plico_math::rns::{BoundedProduct, PolyError, Ring, SplitProduct};
 
 #[test]
 fn split_checks_the_digit_range_on_a_wide_plan() {
@@ -67,70 +67,75 @@ fn narrow_lift_can_cross_the_endpoint_before_the_last_digit() {
 }
 
 #[test]
-fn wide_products_keep_every_digit_without_a_prime_count_limit() {
+fn wide_windows_check_both_capacity_and_delivery_width() {
     let ct = [modulus(7)];
     let ring = Ring::new(8, &ct).unwrap();
     // Three 44-bit primes have a product above 2¹²⁸, but below
     // 16·(2⁶⁴−1)². Overflow of P alone must never admit this window.
     let mut basis = Basis::new(8, &primes(8, 44, 3));
+    let t = basis.transform();
     assert!(matches!(
-        BoundedProduct::new(ring, &basis.transform(), u64::MAX, u64::MAX),
+        BoundedProduct::new(ring, &t, u64::MAX, u64::MAX),
         Err(PolyError::InsufficientWindow)
     ));
+    // The same basis covers 8·2⁶³·(2⁶³−1), but scalar callbacks cannot
+    // represent the last coefficient. Reject before delivering any prefix.
+    let plan = BoundedProduct::new(ring, &t, 1 << 63, i64::MAX as u64).unwrap();
+    let mut right = [77; 25];
+    let mut work = [99; 25];
+    let result = plan.with_factor(&[i64::MAX; 8], &mut right, |factor| {
+        factor.multiply(&[i64::MIN; 8], &mut work, |_| panic!())
+    });
+    assert_eq!(result, Err(PolyError::BoundExceeded));
+    assert_eq!((right, work), ([0; 25], [0; 25]));
+}
 
-    // Three large primes, many necessary small primes, and a basis
-    // longer than a byte can index. Neither P nor n·A·B fits u128.
-    for (bits, count) in [(62, 3), (17, 8), (17, 257)] {
-        let mut ps = primes(8, bits, count);
+#[test]
+fn wide_products_keep_every_digit_without_a_prime_count_limit() {
+    let n = 128;
+    let ct = [modulus(primes(n, 62, 1)[0])];
+    let ring = Ring::new(n, &ct).unwrap();
+    let b = ct[0].value() / 2;
+    let values = [b; 128];
+    let a = ring.import_coeffs(&values).unwrap();
+    // n·b² exceeds u128. Test three large primes, seven necessary small
+    // primes and a basis longer than a byte can index.
+    assert!(u128::from(b).pow(2).checked_mul(n as u128).is_none());
+    for (bits, count) in [(61, 3), (20, 7), (20, 257)] {
+        let mut ps = primes(n, bits, count);
         ps.swap(0, count - 1);
-        let mut basis = Basis::new(8, &ps);
+        let mut basis = Basis::new(n, &ps);
         let t = basis.transform();
-        let plan = BoundedProduct::new(ring, &t, u64::MAX, u64::MAX).unwrap();
-        let (a, b) = (i64::MIN, i64::MAX);
-        let mut storage = vec![0; plan.prepared_words().unwrap()];
-        let prepared = plan.prepare_left(&[a; 8], &mut storage).unwrap();
-        let mut right = vec![77; 8 * count + 1];
-        let mut work = vec![99; 8 * count + 1];
-        let cancelled = plan.with_factor(&[b; 8], &mut right, |factor| {
-            // Even the first narrow callback would expose a partial result.
-            assert_eq!(
-                factor.multiply(&[a; 8], &mut work, |_| panic!()),
-                Err(PolyError::BoundExceeded)
-            );
-            assert!(work.iter().all(|&x| x == 0));
-            for reuse in [false, true] {
-                let mut j = 0;
-                let check = |digits: ProductDigits<'_>| {
-                    let digits = digits.collect::<Vec<_>>();
-                    assert!(digits.iter().map(|&(p, _)| p).eq(ps.iter().rev().copied()));
-                    assert!(digits.iter().all(|&(p, d)| d.unsigned_abs() <= p / 2));
-                    // The centered digits imply |x| ≤ (P−1)/2. Check x mod
-                    // every prime independently: each residue is the sum
-                    // of j+1 positive products and 7−j negative wraps.
-                    for q in ps.iter().copied().map(i128::from) {
-                        let got = digits.iter().fold(0_i128, |x, &(p, d)| {
-                            (x * i128::from(p) + i128::from(d)).rem_euclid(q)
-                        });
-                        let term = i128::from(a) * i128::from(b) % q;
-                        assert_eq!(got, (term * (2 * j - 6)).rem_euclid(q));
-                    }
-                    j += 1;
-                    Ok(())
-                };
-                work.fill(99);
-                if reuse {
-                    factor.multiply_prepared_wide(&prepared, 0, &mut work, check)?;
-                } else {
-                    factor.multiply_wide(&[a; 8], &mut work, check)?;
-                }
-                assert_eq!(j, 8);
-                assert!(work.iter().all(|&x| x == 0));
+        let plan = BoundedProduct::new(ring, &t, b, b).unwrap();
+        let mut work = vec![99; 2 * n * count + 1];
+        let mut j = 0;
+        plan.multiply_centered_wide(&a, &a, 0, &mut work, |digits| {
+            let digits = digits.collect::<Vec<_>>();
+            assert!(digits.iter().map(|&(p, _)| p).eq(ps.iter().rev().copied()));
+            assert!(digits.iter().all(|&(p, d)| d.unsigned_abs() <= p / 2));
+            // The centered digits imply |x| ≤ (P−1)/2. Check x mod every
+            // prime independently: j+1 positive terms and n−1−j wraps.
+            for q in ps.iter().copied().map(i128::from) {
+                let got = digits.iter().fold(0_i128, |x, &(p, d)| {
+                    (x * i128::from(p) + i128::from(d)).rem_euclid(q)
+                });
+                let term = i128::from(b).pow(2) % q;
+                assert_eq!(got, (term * (2 * (j + 1) - n as i128)).rem_euclid(q));
             }
-            work.fill(77);
-            factor.multiply_prepared_wide(&prepared, 0, &mut work, |_| Err(PolyError::WrongLength))
+            j += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(j, n as i128);
+        assert!(work.iter().all(|&x| x == 0));
+        work.fill(77);
+        let cancelled = plan.multiply_centered_wide(&a, &a, 0, &mut work, |_| {
+            j += 1;
+            Err(PolyError::WrongLength)
         });
         assert_eq!(cancelled, Err(PolyError::WrongLength));
-        assert!(work.iter().chain(&right).all(|&x| x == 0));
+        assert_eq!(j, n as i128 + 1);
+        assert!(work.iter().all(|&x| x == 0));
     }
 }
 

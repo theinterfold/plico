@@ -61,8 +61,8 @@ impl SplitProduct {
 impl<'r> BoundedProduct<'r> {
     /// Require auxiliary primes coprime to every ciphertext limb, at the
     /// same degree `n`. Their product must exceed `2n·left_bound·right_bound`.
-    /// For bounds with `n·left_bound·right_bound > i128::MAX`, use the
-    /// `*_wide` methods to receive [`ProductDigits`] instead of `i128`.
+    /// For `n·left_bound·right_bound > i128::MAX`, centered operands can
+    /// use [`Self::multiply_centered_wide`] to receive [`ProductDigits`].
     pub fn new(
         ciphertext: Ring<'r>,
         transform: Ntt<'r>,
@@ -300,31 +300,12 @@ impl PreparedFactor<'_> {
     /// error stops delivery. Callers own any retained prefix and both inputs.
     /// Supply another `mn` words; after length checks the full slice is cleared.
     /// A declared product bound wider than `i128` returns [`PolyError::BoundExceeded`]
-    /// before delivery. Use [`Self::multiply_wide`] for such a window.
+    /// before delivery.
     pub fn multiply(
         &self,
         left: &[i64],
         scratch: &mut [u64],
         emit: impl FnMut(i128) -> Result<(), PolyError>,
-    ) -> Result<(), PolyError> {
-        self.with_product(left, scratch, |a| self.context.lift(a, emit))
-    }
-
-    /// As [`Self::multiply`], with no `i128` output restriction.
-    pub fn multiply_wide(
-        &self,
-        left: &[i64],
-        scratch: &mut [u64],
-        emit: impl FnMut(ProductDigits<'_>) -> Result<(), PolyError>,
-    ) -> Result<(), PolyError> {
-        self.with_product(left, scratch, |a| self.context.lift_wide(a, emit))
-    }
-
-    fn with_product(
-        &self,
-        left: &[i64],
-        scratch: &mut [u64],
-        finish: impl FnOnce(&mut [u64]) -> Result<(), PolyError>,
     ) -> Result<(), PolyError> {
         if left.len() != self.context.ciphertext.degree()
             || scratch.len() < self.context.operand_words()
@@ -332,7 +313,8 @@ impl PreparedFactor<'_> {
             return Err(PolyError::WrongLength);
         }
         with_temporary_residues(scratch, |work| {
-            finish(self.product(left.iter().copied(), work)?)
+            let a = self.product(left.iter().copied(), work)?;
+            self.context.lift(a, emit)
         })
     }
 
@@ -344,27 +326,6 @@ impl PreparedFactor<'_> {
         limb: usize,
         scratch: &mut [u64],
         emit: impl FnMut(i128) -> Result<(), PolyError>,
-    ) -> Result<(), PolyError> {
-        self.with_prepared_product(left, limb, scratch, |a| self.context.lift(a, emit))
-    }
-
-    /// As [`Self::multiply_prepared`], with no `i128` output restriction.
-    pub fn multiply_prepared_wide(
-        &self,
-        left: &PreparedLeft<'_>,
-        limb: usize,
-        scratch: &mut [u64],
-        emit: impl FnMut(ProductDigits<'_>) -> Result<(), PolyError>,
-    ) -> Result<(), PolyError> {
-        self.with_prepared_product(left, limb, scratch, |a| self.context.lift_wide(a, emit))
-    }
-
-    fn with_prepared_product(
-        &self,
-        left: &PreparedLeft<'_>,
-        limb: usize,
-        scratch: &mut [u64],
-        finish: impl FnOnce(&mut [u64]) -> Result<(), PolyError>,
     ) -> Result<(), PolyError> {
         let len = self.context.operand_words();
         if scratch.len() < len {
@@ -387,7 +348,7 @@ impl PreparedFactor<'_> {
             let mut a = self.right.copy_to(&mut work[..len])?;
             a.mul_evaluations(left.context.transform, values)?;
             let _ = a.into_coeffs();
-            finish(&mut work[..len])
+            self.context.lift(&mut work[..len], emit)
         })
     }
 

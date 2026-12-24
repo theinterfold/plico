@@ -152,9 +152,6 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
             let result = factor.multiply(&[4; 8], &mut work, |_| panic!());
             assert_eq!(result, Err(PolyError::BoundExceeded));
             assert_eq!(work, [0; 16]);
-            let result = factor.multiply(&[1; 8], &mut work, |_| Err(PolyError::WrongLength));
-            assert_eq!(result, Err(PolyError::WrongLength));
-            assert_eq!(work, [0; 16]);
             Ok(())
         })
         .unwrap();
@@ -341,6 +338,38 @@ fn signed_window_uses_every_prime_in_either_order() {
 }
 
 #[test]
+fn consumer_error_stops_scalar_delivery_and_clears_both_operands() {
+    let ct = [m(193)];
+    let ring = Ring::new(8, &ct).unwrap();
+    let primes = [17, 97, 113, 241].map(m);
+    for count in 1..=4 {
+        let aux = Ring::new(8, &primes[..count]).unwrap();
+        let mut table = vec![0; aux.residue_count()];
+        let t = NegacyclicNtt::new(aux, &[3, 8, 35, 44][..count], &mut table).unwrap();
+        let plan = BoundedProduct::new(ring, &t, 1, 1).unwrap();
+        let mut work = vec![99; plan.operand_words() + 1];
+        let mut right = work.clone();
+        let mut seen = 0;
+        let result = plan.with_factor(&[1; 8], &mut right, |factor| {
+            factor.multiply(&[1; 8], &mut work, |x| {
+                // j+1 positive terms minus 7−j wraps. Stop after three
+                // coefficients on both the two-prime and general lifts.
+                assert_eq!(x, 2 * seen - 6);
+                seen += 1;
+                if seen == 3 {
+                    Err(PolyError::WrongLength)
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        assert_eq!(result, Err(PolyError::WrongLength));
+        assert_eq!(seen, 3);
+        assert!(work.iter().chain(&right).all(|&x| x == 0));
+    }
+}
+
+#[test]
 fn prepared_stride_and_last_root_are_bound_before_delivery() {
     let fields = [m(7), m(11)];
     let ring = Ring::new(8, &fields).unwrap();
@@ -351,22 +380,33 @@ fn prepared_stride_and_last_root_are_bound_before_delivery() {
     let plan = BoundedProduct::new(ring, &t, 3, 1).unwrap();
     let mut storage = [0; 48];
     let prepared = plan.prepare_left(&[3; 16], &mut storage).unwrap();
-    // All buffers have room for limb 1 even at the wrong stride. The
-    // second transform changes only the final root, from ψ to −ψ.
-    for (count, root, error) in [
-        (2, 35, PolyError::RingMismatch),
-        (3, 113 - 35, PolyError::OrderMismatch),
+    // All buffers have room for limb 1 even at the wrong stride. Changing
+    // only the final root to −ψ must also fail. An independently built plan
+    // with the same roots and a wider window can reuse this preparation.
+    for (count, root, expected) in [
+        (2, 35, Err(PolyError::RingMismatch)),
+        (3, 113 - 35, Err(PolyError::OrderMismatch)),
+        (3, 35, Ok(())),
     ] {
         let roots = [3, 8, root];
         let mut table = [0; 24];
         let aux = Ring::new(8, &primes[..count]).unwrap();
         let t = NegacyclicNtt::new(aux, &roots[..count], &mut table[..8 * count]).unwrap();
-        let other = BoundedProduct::new(ring, &t, 3, 1).unwrap();
+        let other = BoundedProduct::new(ring, &t, 4, 1).unwrap();
         let (mut right, mut work) = ([77; 25], [99; 25]);
+        let mut got = vec![];
         let result = other.with_factor(&[1; 8], &mut right, |factor| {
-            factor.multiply_prepared_wide(&prepared, 1, &mut work, |_| panic!())
+            factor.multiply_prepared(&prepared, 1, &mut work, |x| {
+                got.push(x);
+                Ok(())
+            })
         });
-        assert_eq!(result, Err(error));
+        assert_eq!(result, expected);
+        if expected.is_ok() {
+            assert_eq!(got, [-18, -12, -6, 0, 6, 12, 18, 24]);
+        } else {
+            assert!(got.is_empty());
+        }
         assert_eq!((right, work), ([0; 25], [0; 25]));
     }
 }

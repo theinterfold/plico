@@ -7,8 +7,8 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
   provides negacyclic transforms, exact changes of residue basis and bounded
   signed products. [`BoundedProduct`](crates/math/src/rns/product.rs) accepts
   any nonempty auxiliary basis of disjoint transform primes with product
-  `P > 2nAB` for coefficient bounds `A,B`. Its `*_wide` methods return signed
-  mixed-radix digits when a coefficient can exceed `i128`.
+  `P > 2nAB` for coefficient bounds `A,B`. `multiply_centered_wide` returns
+  signed mixed-radix digits when a coefficient can exceed `i128`.
 - [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
   signed values, deals and transports shares, prepares partial decryptions
   and interpolates a selected quorum. The optional `v1` feature computes

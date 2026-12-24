@@ -17,6 +17,10 @@ use plico_math::rns::{
 #[path = "checked.rs"]
 pub(crate) mod checked;
 
+#[cfg(test)]
+#[path = "tests/decryption.rs"]
+mod tests;
+
 /// One full share and its integer witness, borrowed until delivery returns.
 pub struct Evidence<'a> {
     pub noise: &'a Poly<'a, Coeff, &'a [u64]>,

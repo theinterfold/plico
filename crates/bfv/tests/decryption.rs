@@ -142,9 +142,10 @@ fn split_window_uses_the_balanced_digit_bound() {
 
 #[test]
 fn wide_products_keep_the_full_centered_quotient() {
-    // Three 62-bit or five 30-bit primes cover n·b² directly. Two
-    // 62-bit or four 30-bit primes only cover the split products.
-    for (bits, count) in [(62, 2), (62, 3), (30, 4), (30, 5)] {
+    // Three 62-bit or five 30-bit primes cover the full product. The
+    // remaining bases require a split. Four 26-bit primes have less than
+    // twice the required capacity, so a doubled digit bound would fail.
+    for (bits, count) in [(62, 2), (62, 3), (26, 4), (30, 4), (30, 5)] {
         check_wide_product(bits, count);
     }
 }
