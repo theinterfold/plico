@@ -115,15 +115,15 @@ impl Modulus {
     /// Prepares a shared reciprocal for reduction and multiplication.
     /// Accepts `2 ≤ q < 2⁶²`, including composite moduli.
     /// Returns [`ModularError::InvalidModulus`] outside this interval.
-    pub fn new(q: u64) -> Result<Self, ModularError> {
-        if !(2..(1 << 62)).contains(&q) {
+    pub const fn new(q: u64) -> Result<Self, ModularError> {
+        if q < 2 || q >= 1 << 62 {
             return Err(ModularError::InvalidModulus);
         }
         // floor(2¹²⁸/q) ≤ 2¹²⁷. Dividing 2¹²⁸ − 1 instead loses one exactly
         // when q divides 2¹²⁸, i.e. when q is a power of two.
         Ok(Self {
             q,
-            barrett_reciprocal: u128::MAX / u128::from(q) + u128::from(q.is_power_of_two()),
+            barrett_reciprocal: u128::MAX / q as u128 + q.is_power_of_two() as u128,
         })
     }
 

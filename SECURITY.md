@@ -30,6 +30,13 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   Supply a digest of the exact authorized ciphertext encoding. Reuse it only
   for those authenticated bytes. Recheck bindings after restore and confirm
   current authority at reservation.
+- Authenticate the configuration ID, statement, chain, contract, request,
+  committee, ordered dealer set and expected envelope together. Check the
+  encryption proof against `CommitteeKey::rows()[0]`. The envelope hash omits
+  `d1`; its seed is checked separately. Neither commitment grants authority.
+  The V1 seeds are fixed across ceremonies. No new setup, dealer restart or
+  private operation is authorized by reading them. Retain the original
+  publication for exact replay. Missing history must stop a retry.
 
 ## Cleanup
 

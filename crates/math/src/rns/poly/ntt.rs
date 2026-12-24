@@ -59,6 +59,26 @@ impl<'r> NegacyclicNtt<'r> {
         Ok(Self { ring, roots, table })
     }
 
+    /// Interpolate public samples taken directly at the ordered points of
+    /// this transform. Supply the sampler's roots in limb order. Check every
+    /// canonical sample before overwriting the buffer. No additional scratch.
+    pub fn interpolate<'a>(
+        &self,
+        roots: &[u64],
+        residues: &'a mut [u64],
+    ) -> Result<Poly<'r, Coeff, &'a mut [u64]>, PolyError> {
+        if roots != self.roots {
+            return Err(PolyError::OrderMismatch);
+        }
+        self.ring.check(residues)?;
+        Ok(Poly {
+            ring: self.ring,
+            form: self,
+            residues,
+        }
+        .into_coeffs())
+    }
+
     /// Multiplies two temporary polynomials in place and lends the result to `consume`.
     ///
     /// Supply two disjoint work buffers of at least [`Ring::residue_count`] words
@@ -166,7 +186,7 @@ impl<'r, 'a, 't> Poly<'r, Ntt<'t>, &'a mut [u64]> {
     }
 
     // Both Poly and PreparedLeft retain the checked transform alongside
-    // its canonical evaluations. Never import untrusted words as evaluations.
+    // its canonical evaluations.
     pub(in crate::rns) fn mul_evaluations(
         &mut self,
         transform: Ntt<'_>,

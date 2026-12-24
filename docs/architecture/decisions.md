@@ -31,6 +31,7 @@ authenticated records, proof adapters and persistence.
 | D23 | [Borrow checked V1 inputs](#d23-check-v1-inputs-where-they-become-immutable). | Preserve the exact bytes through one authorized opening. |
 | D24 | [Split a wide partial decryption](#d24-split-a-wide-partial-decryption-into-two-exact-products) when only the digit products fit. | Reuse the transformed key and quotient storage. |
 | D25 | [Lift signed products from any number of primes](#d25-lift-a-signed-product-from-any-number-of-primes). | Keep the two-prime path and borrow wider digits from the inverse transform. |
+| D26 | [Read the seeded V1 envelope](#d26-reading-a-v1-committee-key). | A fixed setup can reproduce an existing key. It cannot authorize a fresh contribution. |
 
 ### D9: one reciprocal per modulus
 
@@ -73,8 +74,8 @@ The [V1 bindings](../../crates/bfv/src/commitments.rs) adapt the [witness](https
 and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
 `sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
 arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
-normal and build graph grows from two external packages to 49 on Apple ARM
-and 47 on browser WASM. The default graph stays unchanged.
+normal and build graph with D26 includes 50 external packages on Apple ARM
+and 48 on browser WASM. The default graph stays at two.
 
 [fast-poseidon2](https://github.com/TypiCal25/fast-poseidon2/tree/01c62c346616e5eb3be6f9b74e1e5eea223c20be)
 supplies the BN254 width-four permutation and constants with `std` disabled.
@@ -152,5 +153,38 @@ for `m` primes and needs no extra table or wide integer allocation.
 Partial decryption can consume these digits directly. Given `d = x + qr`,
 center `pd + digit` with quotient `h`. The next quotient is `pr + h`.
 The share and quotient use `3nk` words; the two operands use `2nm` more.
+
+### D26: reading a V1 committee key
+
+The [writer](https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/bfv/client/src/lbfv_key_envelope.rs)
+emits an 18-byte `IFLBFVKE` header (big-endian version 3, zero PK length,
+11,723,082 RLK bytes). Accept only two level-zero switching keys `(D0,URS)`
+and `(D2,CRS)`, then `b`. Each family contains six rows. Each row encodes
+six limbs of 16,384 ascending 53-bit coefficients, low bits first. The
+NTT-Shoup tag describes the reader's representation. Reject explicit shared
+rows, timing flags and alternate framing. Migration needs a separate codec.
+
+Expand consecutive 32-byte ChaCha8 sub-seeds from each public seed. Hash
+each with SHA-256, restart ChaCha8 and sample the six limbs consecutively at
+the [pinned points](../../crates/bfv/src/setup.rs). The exact URS seed fixes
+all `d1` rows even though the envelope hash covers only `(b,a)`, D0 and D2.
+The table, retained pair and one temporary row cost 3 MiB beyond the borrowed
+11,723,100 bytes, on both 32- and 64-bit targets.
+
+The optional V1 graph reuses [rand_chacha](https://github.com/rust-random/rand/tree/98a0339f99ecfe0467b2829c329bd8b7525a1c21)
+and adds only [sha2](https://github.com/RustCrypto/hashes/tree/82c36a428f8d6f05f3bfccdedb243e9d1f85359d/sha2)
+for the public derivation. Both are MIT or Apache-2.0 with defaults disabled.
+Review the resolved SIMD and CPU dispatch, optional features and locked
+sources on upgrades under [#4](https://github.com/theinterfold/plico/issues/4).
+The integer check uses Python 3 outside the crates to avoid a big-integer
+dependency in portable code.
+
+The three read-only profiles use `N` for the conservative noise bound, `H`
+for the accepted roster and `T+1` for reconstruction. The [check](../../testing/v1-bounds.py)
+assumes a common secret and ephemeral sum over exactly those H dealers,
+exact tensor rounding, canonical digits and no level changes. It checks
+integer margins, not proof acceptance. New starts require Interfold protocol
+and cryptography approval of the setup source, reuse limits, independent
+rows across levels and ceremonies, and matching verifier route ([#16](https://github.com/theinterfold/plico/issues/16)).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
