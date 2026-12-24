@@ -36,6 +36,35 @@ fn insufficient_product_window_fails_before_reservation() {
 }
 
 #[test]
+fn split_window_uses_the_balanced_digit_bound() {
+    let n = 128;
+    let q = primes(n, 62, 1)[0];
+    let fields = [modulus(q)];
+    let group = Committee::new(Ring::new(n, &fields).unwrap(), &[1, 2], 2, 2).unwrap();
+    // At n=128, 2n·⌊q/2⌋·2³⁰ is just below 2⁹⁹. Two 49-bit primes
+    // fall short. Two 50-bit primes suffice, but doubling the digit
+    // bound would reject them. Neither pair covers the unsplit product.
+    let cutoff = 2 * n as u128 * u128::from(q / 2) * (1 << 30);
+    for bits in [49, 50] {
+        let ps = primes(n, bits, 2);
+        let p = u128::from(ps[0]) * u128::from(ps[1]);
+        let mut basis = Basis::new(n, &ps);
+        let aux = basis.transform();
+        let plan = Decryption::new(group, &aux, n);
+        if bits == 49 {
+            assert!(p < cutoff);
+            assert!(matches!(
+                plan,
+                Err(Error::Arithmetic(PolyError::InsufficientWindow))
+            ));
+        } else {
+            assert!(cutoff < p && p < 2 * cutoff);
+            plan.unwrap();
+        }
+    }
+}
+
+#[test]
 fn wide_products_keep_the_full_centered_quotient() {
     let n = 8192;
     let qs = primes(n, 60, 3);

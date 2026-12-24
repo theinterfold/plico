@@ -29,6 +29,7 @@ authenticated records, proof adapters and persistence.
 | D21 | [Prepare a recipient key](#d21-reuse-a-recipients-public-key) once per distribution. | Each row still needs its own authentication and coins. |
 | D22 | [Keep the scaling carry and start with the smaller prime](#d22-keep-the-exact-message-carry-and-lift-from-the-smaller-prime). | Avoid repeated division and reduction. |
 | D23 | [Borrow checked V1 inputs](#d23-check-v1-inputs-where-they-become-immutable). | Preserve the exact bytes through one authorized opening. |
+| D24 | [Split a wide partial decryption](#d24-split-a-wide-partial-decryption-into-two-exact-products) when only the digit products fit. | Reuse the transformed key and quotient storage. |
 
 ### D9: one reciprocal per modulus
 
