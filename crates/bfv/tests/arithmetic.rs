@@ -84,6 +84,14 @@ fn multiplication_sizes_tables_from_both_bases() {
     assert_eq!(wrong, Err(PolyError::RingMismatch));
     let short = product.multiply([&x, &y], [&z, &w], &mut out, &mut work[1..]);
     assert_eq!(short, Err(PolyError::WrongLength));
+    for len in [23, 25] {
+        let mut dst = vec![99; len];
+        assert_eq!(
+            product.multiply([&x, &y], [&z, &w], &mut dst, &mut work),
+            Err(PolyError::WrongLength)
+        );
+        assert!(dst.iter().all(|&x| x == 99));
+    }
     assert_eq!(out, [99; 24]);
     assert!(work.iter().all(|&x| x == 55));
     product
@@ -104,6 +112,27 @@ fn multiplication_sizes_tables_from_both_bases() {
         out,
         exact.map(|x| (5 * x + 8).div_euclid(17).rem_euclid(17) as u64)
     );
+}
+
+// M²/Q=(Q−2)/4+1/(4Q) for M=(Q−1)/2. The last term breaks exact
+// half ties away from zero. Reducing Q modulo 4q changes the integer
+// answer by a multiple of q and keeps all products below 2^126.
+fn check_dense(qs: &[u64], n: usize, t: u64, sign: i128, out: &[u64]) {
+    for (i, limb) in out.chunks_exact(n).enumerate() {
+        let q = i128::from(qs[i % qs.len()]);
+        let rem = qs.iter().fold(1, |x, &v| x * i128::from(v) % (4 * q));
+        let terms = if i / qs.len() == 1 { 2 } else { 1 };
+        for (j, &got) in limb.iter().enumerate() {
+            // j+1 positive terms and n−1−j wrapped terms. At n−1 the
+            // middle component reaches the full signed bound ±2nM².
+            let k = sign * terms * (2 * j as i128 + 2 - n as i128);
+            let x = k * i128::from(t) * (rem - 2);
+            assert_eq!(
+                i128::from(got),
+                (x + 2 - i128::from(k < 0)).div_euclid(4).rem_euclid(q)
+            );
+        }
+    }
 }
 
 #[test]
@@ -155,6 +184,85 @@ fn auxiliary_order_and_signed_tensor_at_level_zero() {
             assert!(limb[1..].iter().all(|&x| x == 0));
         }
         assert!(scratch.iter().all(|&x| x == 0));
+        let dense = |negative: bool| -> Vec<u64> {
+            qs.iter()
+                .flat_map(|&q| core::iter::repeat_n(q / 2 + u64::from(negative), n))
+                .collect()
+        };
+        let (pos, neg) = (dense(false), dense(true));
+        let f = ring.import_coeffs(&pos).unwrap();
+        let g = ring.import_coeffs(&neg).unwrap();
+        // Put −M on each side in turn. Otherwise a canonical lift of
+        // just the first left input can escape the signed checks above.
+        for (lhs, rhs, sign) in [(&f, &f, 1), (&g, &f, -1), (&f, &g, -1)] {
+            op.multiply([lhs, lhs], [rhs, rhs], &mut out, &mut scratch)
+                .unwrap();
+            check_dense(&qs, n, t.value(), sign, &out);
+            assert!(scratch.iter().all(|&x| x == 0));
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "v1")]
+#[cfg_attr(debug_assertions, ignore = "full-size tensor")]
+fn level_zero_product_rounds_at_the_exact_half_step() {
+    let ring = plico_bfv::v1::Profile::Small.threshold();
+    let n = ring.degree();
+    let qs: Vec<_> = ring.moduli().iter().map(|q| q.value()).collect();
+    let mut basis = Basis::new(n, &qs);
+    let mut aux = Basis::new(n, &primes(n, 60, 6));
+    let (a, b) = (basis.transform(), aux.transform());
+    let mut table = vec![0; CiphertextProduct::table_words(&a, &b).unwrap()];
+    let t = 65537i128;
+    let op = CiphertextProduct::new(&a, &b, &m(t as u64), &mut table).unwrap();
+    let mut scratch = vec![99; op.scratch_words() + 1];
+    let w = ring.residue_count();
+    let mut one = vec![0; w];
+    let mut x = vec![0; w];
+    let mut expected = vec![0; w];
+    // Choose x with t·x ≡ (Q−1)/2+δ mod Q. Write 2t·x=cQ+2δ−1.
+    // The unique odd c in (−t,t) gives the centered lift. The fractional
+    // part is just below 1/2 for δ≤0 and just above for δ>0. Losing even a
+    // single bit in the centered remainder changes one of these answers.
+    // d ≤ 2tq < 2^71 and every factor is < 2^53.
+    let q_mod = |d| qs.iter().fold(1i128, |x, &q| x * i128::from(q) % d);
+    let r = q_mod(2 * t);
+    for (j, delta) in (-2..=2).enumerate() {
+        let error = 2 * delta - 1;
+        let c = (-t + 2..t)
+            .step_by(2)
+            .find(|c| (c * r + error) % (2 * t) == 0)
+            .unwrap();
+        for (i, &qi) in qs.iter().enumerate() {
+            let q = i128::from(qi);
+            one[i * n] = 1;
+            // Reducing Q mod 2tq keeps the division exact and leaves x
+            // unchanged mod q. No projection or inverse from the library.
+            let v = c * q_mod(2 * t * q) + error;
+            assert_eq!(v % (2 * t), 0);
+            x[i * n + j] = (v / (2 * t)).rem_euclid(q) as u64;
+            expected[i * n + j] = (c.div_euclid(2) + i128::from(delta > 0)).rem_euclid(q) as u64;
+        }
+    }
+    // 1·(−1) rounds to zero. Extending Q−1 without centering would
+    // instead give t, which is invisible after reduction modulo t.
+    for (limb, &q) in x.chunks_exact_mut(n).zip(&qs) {
+        limb[n - 1] = q - 1;
+    }
+    let zero = vec![0; w];
+    let [one, x, z] = [&one, &x, &zero].map(|v| ring.import_coeffs(v).unwrap());
+    let mut out = vec![99; 3 * w];
+    for (side, want) in [
+        ([&x, &z], [&expected, &expected, &zero]),
+        ([&z, &x], [&zero, &expected, &expected]),
+    ] {
+        op.multiply([&one, &one], side, &mut out, &mut scratch)
+            .unwrap();
+        for (got, reference) in out.chunks_exact(w).zip(want) {
+            assert_eq!(got, reference.as_slice());
+        }
+        assert!(scratch.iter().all(|&x| x == 0));
     }
 }
 
@@ -176,20 +284,7 @@ fn full_degree_products_and_midpoints() {
         product
             .multiply([&a, &a], [&a, &a], &mut out, &mut work)
             .unwrap();
-        for (i, limb) in out.chunks_exact(n).enumerate() {
-            // M²/Q=(Q−2)/4+1/(4Q) for M=(Q−1)/2. The last term
-            // breaks exact half ties away from zero. Keep Q modulo 4q.
-            let q = i128::from(qs[i % qs.len()]);
-            let rem = qs.iter().fold(1, |x, &v| x * i128::from(v) % (4 * q));
-            for (j, &got) in limb.iter().enumerate() {
-                let k = (2 * j as i128 + 2 - n as i128) * if i / qs.len() == 1 { 2 } else { 1 };
-                let x = k * i128::from(t) * (rem - 2);
-                assert_eq!(
-                    i128::from(got),
-                    (x + 2 - i128::from(k < 0)).div_euclid(4).rem_euclid(q)
-                );
-            }
-        }
+        check_dense(&qs, n, t, 1, &out);
         // Check both neighbors of ceil((2j+1)Q/(2t)). Reducing Q mod
         // 2tq changes that ceiling by a multiple of q and keeps products <2^124.
         for start in (0..t).step_by(n / 2) {
