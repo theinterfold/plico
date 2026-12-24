@@ -225,7 +225,9 @@ The [fixture](../../crates/bfv/src/fixture.rs) uses SHA-256 on public
 labels. The version, setup, request, ordered committee and original party
 fix the summand `s`, ephemeral `r`, errors and Shamir masks. C0 expands a
 single seed in the fork's transport slot order. Preserve all N slots in
-the view. Self stays local. A missing destination uses the dealer's key
+one shared view. At least H keys must be present: each dealer needs its
+own key. This public fixture requires agreement even on outside recipients.
+Self stays local. A missing destination uses the dealer's key
 for a proof-only placeholder. The C3 label also includes the destination,
 route, lane, limb and actual key commitment.
 
