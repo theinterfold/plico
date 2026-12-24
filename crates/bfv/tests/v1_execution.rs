@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+#![cfg(feature = "v1")]
+
+#[path = "../../../testing/fixtures.rs"]
+mod fixtures;
+#[path = "../../../testing/seeded.rs"]
+mod seeded;
+use plico_bfv::{Error, decode, decode_words, v1::*};
+
+fn input(group: u8, width: usize, maximum: u64) -> Occurrence {
+    Occurrence {
+        metadata: [group; 32],
+        group: Some(group),
+        bounds: Bounds { width, maximum },
+    }
+}
+
+fn program<'a>(inputs: &'a [Occurrence], sums: u8, products: &'a [[u8; 2]]) -> Program<'a> {
+    Program {
+        image: [1; 32],
+        parameters: [2; 32],
+        verifiers: [[3; 32], [4; 32]],
+        inputs,
+        sums,
+        products,
+    }
+}
+
+#[test]
+fn check_the_program_before_reading_any_ciphertext() {
+    // Both sums fit, but their product exceeds t. Degree 50 also falls
+    // outside a complete 50-coefficient result even at tiny magnitude.
+    let units = vec![input(0, 1, 1); 5001];
+    assert!(program(&units[..5000], 1, &[]).validate().is_ok());
+    assert!(program(&units, 1, &[]).validate().is_err());
+    assert!(program(&units[..5000], 1, &[[0, 0]]).validate().is_err());
+    assert!(
+        program(&[input(0, 25, 1), input(1, 26, 1)], 2, &[[0, 1]])
+            .validate()
+            .is_ok()
+    );
+    assert!(
+        program(&[input(0, 26, 1)], 1, &[[0, 0]])
+            .validate()
+            .is_err()
+    );
+    // Squares of one cannot overflow the plaintext range. Only depth binds.
+    let powers = [[0, 0], [1, 1], [2, 2], [3, 3]];
+    assert!(program(&units[..1], 1, &powers[..3]).validate().is_ok());
+    assert!(program(&units[..1], 1, &powers).validate().is_err());
+    assert!(program(&units[..1], 2, &[[0, 1]]).validate().is_err());
+    assert!(program(&[input(0, 1, 65537)], 1, &[]).validate().is_err());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "secure-16384 client and evaluator")]
+fn row_zero_to_a_conditional_product() {
+    let hashes = Commitments::default();
+    let mut table = vec![0; Setup::WORDS];
+    let setup = Setup::new(&mut table).unwrap();
+    let (n, w) = (fixtures::degrees().last().unwrap(), Setup::WORDS);
+    let mut aux = fixtures::Basis::new(n, &fixtures::primes(n, 60, 6));
+    let p = aux.transform();
+    let mut pair = fixtures::Basis::new(n, &fixtures::primes(n, 60, 2));
+    let pair = pair.transform();
+    let bytes = seeded::envelope();
+    let mut retained = vec![0; 2 * w];
+    let mut work = vec![0; 2 * w];
+    let key = hashes
+        .bind_key(
+            seeded::publication(),
+            &setup,
+            &bytes,
+            &mut retained,
+            &mut work,
+        )
+        .unwrap();
+    let client = Client::new(&hashes, &key, &pair).unwrap();
+    let mut u = vec![0; n];
+    let mut e0 = vec![0; n];
+    let e1 = vec![1; n];
+    let mut scratch = vec![9; client.scratch_words(true) + 1];
+    let mut inputs = vec![vec![0; Ciphertext::BYTES]; 4];
+    // The full lifted bound matters even when reduction leaves a valid residue.
+    e0[0] = Profile::USER_ERROR as i128 + 1;
+    let bad = Coins {
+        u: &u,
+        e0: &e0,
+        e1: &e1,
+    };
+    assert!(
+        client
+            .encrypt(&[2], bad, &mut inputs[0], &mut scratch, None)
+            .is_err()
+    );
+    let mut signals = Vec::new();
+    for (i, dst) in inputs.iter_mut().enumerate() {
+        u[i] = 1;
+        e0[i] = -(Profile::USER_ERROR as i128);
+        let coins = Coins {
+            u: &u,
+            e0: &e0,
+            e1: &e1,
+        };
+        let message = [2 + i as u64];
+        let mut witness = |e: ClientEvidence<'_>| {
+            // b₀=13, u is a short prefix of ones. Check the full lifted
+            // error: reducing e₀ first changes the quotient but not ct.
+            let q = 4503599637200897i128;
+            let k0 = i128::from(
+                fixtures::modulus(q as u64)
+                    .invert_public(q as u64 - 65537)
+                    .unwrap(),
+            );
+            let x = 13 + e0[0] + k0 * i128::from(e.k1[0]);
+            assert_eq!(
+                x + q * i128::from(e.quotients().next().unwrap()),
+                (x + q / 2).rem_euclid(q) - q / 2
+            );
+            assert_eq!(e.quotients().len(), 2 * w);
+            Ok(())
+        };
+        let s = client
+            .encrypt(&message, coins, dst, &mut scratch, Some(&mut witness))
+            .unwrap();
+        assert!(scratch.iter().all(|&x| x == 0));
+        if i == 0 {
+            let mut plain = vec![0; dst.len()];
+            client
+                .encrypt(
+                    &message,
+                    coins,
+                    &mut plain,
+                    &mut scratch[..client.scratch_words(false)],
+                    None,
+                )
+                .unwrap();
+            assert_eq!(plain, *dst);
+            assert!(
+                client
+                    .encrypt(
+                        &message,
+                        coins,
+                        &mut plain,
+                        &mut scratch,
+                        Some(&mut |_| Err(Error::Unavailable))
+                    )
+                    .is_err()
+            );
+            assert!(scratch.iter().all(|&x| x == 0));
+            plain[5] = 3;
+            assert!(hashes.inspect(&plain, &mut work).is_err());
+        }
+        signals.push(s);
+    }
+    let rules = [
+        input(0, 1, 3),
+        input(0, 1, 3),
+        input(1, 1, 5),
+        input(1, 1, 5),
+    ];
+    let plan = program(&rules, 2, &[[0, 1]]).validate().unwrap();
+    let mut recorded = [Ciphertext::default(); 4];
+    let mut buffer = vec![0; Ciphertext::BYTES];
+    let read = |i: usize, dst: &mut [u8]| {
+        dst.copy_from_slice(&inputs[i]);
+        Ok(dst.len())
+    };
+    let run = plan
+        .inspect(&hashes, &key, &mut recorded, &mut work, &mut buffer, read)
+        .unwrap();
+    let verify = |index: usize| {
+        Ok(ProofInput {
+            publication: seeded::publication(),
+            index,
+            occurrence: rules[index],
+            image: [1; 32],
+            parameters: [2; 32],
+            verifiers: [[3; 32], [4; 32]],
+            signals: signals[index],
+            constrained: signals[index].k1,
+        })
+    };
+    let accepted = run.admit(verify).unwrap();
+    // Each binding can be wrong with a perfectly canonical ciphertext.
+    let proof = verify(0).unwrap();
+    for bad in [
+        ProofInput {
+            constrained: [9; 32],
+            ..proof
+        },
+        ProofInput {
+            verifiers: [[9; 32], [4; 32]],
+            ..proof
+        },
+        ProofInput { index: 1, ..proof },
+        ProofInput {
+            occurrence: input(0, 1, 4),
+            ..proof
+        },
+        ProofInput {
+            signals: Signals {
+                key: RowCommitment(proof.publication.envelope.0),
+                ..proof.signals
+            },
+            ..proof
+        },
+    ] {
+        assert!(
+            run.admit(|i| if i == 0 { Ok(bad) } else { verify(i) })
+                .is_err()
+        );
+    }
+    let mut product_table = vec![0; setup.product_table_words(&p).unwrap()];
+    let evaluator = setup.evaluator(&p, &mut product_table).unwrap();
+    let mut scratch = vec![0; evaluator.scratch_words(&plan).unwrap()];
+    let changed = |i: usize, dst: &mut [u8]| read((i + 1) % 4, dst);
+    assert!(
+        evaluator
+            .evaluate(&run, &mut scratch, &mut buffer, changed)
+            .is_err()
+    );
+    let result = evaluator
+        .evaluate(&run, &mut scratch, &mut buffer, read)
+        .unwrap();
+    assert!(accepted.matches(&result));
+    // A serialized product parses, but the original input proof cannot
+    // authorize it. The fixture has s=0, so decode the first component.
+    assert_eq!(hashes.inspect(&buffer, &mut work).unwrap(), result.output);
+    let ring = Profile::Minimum.threshold();
+    let phase = ring.import_coeffs(&work[..w]).unwrap();
+    let mut values = vec![0; n];
+    decode(
+        &phase,
+        &fixtures::modulus(65537),
+        &mut values,
+        &mut vec![0; decode_words(ring).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(values[0], 45);
+    assert!(values[1..].iter().all(|&x| x == 0));
+    let product = buffer.clone();
+    let mut other = [Ciphertext::default(); 4];
+    let substituted = plan
+        .inspect(
+            &hashes,
+            &key,
+            &mut other,
+            &mut work,
+            &mut buffer,
+            read_substitute(&inputs, &product),
+        )
+        .unwrap();
+    assert!(substituted.admit(verify).is_err());
+    assert!(
+        !accepted.matches(
+            &evaluator
+                .evaluate(
+                    &substituted,
+                    &mut scratch,
+                    &mut buffer,
+                    read_substitute(&inputs, &product)
+                )
+                .unwrap()
+        )
+    );
+}
+
+fn read_substitute<'a>(
+    inputs: &'a [Vec<u8>],
+    product: &'a [u8],
+) -> impl Fn(usize, &mut [u8]) -> Result<usize, Error> + 'a {
+    move |i, dst| {
+        dst.copy_from_slice(if i == 0 { product } else { &inputs[i] });
+        Ok(dst.len())
+    }
+}

@@ -32,6 +32,7 @@ authenticated records, proof adapters and persistence.
 | D24 | [Split a wide partial decryption](#d24-split-a-wide-partial-decryption-into-two-exact-products) when only the digit products fit. | Reuse the transformed key and quotient storage. |
 | D25 | [Lift signed products from any number of primes](#d25-lift-a-signed-product-from-any-number-of-primes). | Keep the two-prime path and borrow wider digits from the inverse transform. |
 | D26 | [Read the seeded V1 envelope](#d26-reading-a-v1-committee-key). | A fixed setup can reproduce an existing key. It cannot authorize a fresh contribution. |
+| D27 | [Bound a complete integer result](#d27-bounding-a-complete-integer-result). | Check the expression before reading the ciphertext stream. |
 
 ### D9: one reciprocal per modulus
 
@@ -186,5 +187,29 @@ exact tensor rounding, canonical digits and no level changes. It checks
 integer margins, not proof acceptance. New starts require Interfold protocol
 and cryptography approval of the setup source, reuse limits, independent
 rows across levels and ceremonies, and matching verifier route ([#16](https://github.com/theinterfold/plico/issues/16)).
+
+### D27: bounding a complete integer result
+
+The client uses ordinary BFV row zero and one common ternary `u`. Both
+paths compute `k1 = Q·m mod t` and keep the lifted `e0` through reduction.
+Only the witness path retains the two quotient polynomials. The client
+writer and inspector accept exactly 1,302,556 bytes: two level-zero rows
+with NTT tags and the coefficient packing used in D26.
+
+The verified program fixes each occurrence, its metadata, bounds and
+selection. `Plan::inspect` commits to the count and every ordered record
+using a Plico-specific Keccak transcript. It rejects malformed records even
+when unselected. Interfold must bind this statement to the verified image
+and its application root. The second pass reads each selected record once.
+The application independently verifies row zero, the ciphertext and the
+constraint proof over the same `k1`. Its duplicate policy applies separately.
+
+For integer coefficients below `t`, adding fresh inputs adds their maxima.
+Multiplication adds widths minus one and multiplies the maxima by the smaller
+width (the most terms at any index). Require width at most 50 at the root.
+The expression stores at most 15 two-component nodes for depth three.
+The larger operand depth bounds both inputs by the monotone recurrence
+in [the integer check](../../testing/v1-bounds.py). Relinearize each tensor
+with two canonical decompositions before another product can read it.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

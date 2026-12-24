@@ -37,6 +37,11 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   The V1 seeds are fixed across ceremonies. No new setup, dealer restart or
   private operation is authorized by reading them. Retain the original
   publication for exact replay. Missing history must stop a retry.
+- Supply fresh client coins even for identical messages. Clear the coins,
+  plaintext and witness copies in the adapter. Authenticate the program,
+  selection, metadata, both verifier chains, input constraints and exact count.
+  `Run::admit` trusts the caller's verification result. A guest execution
+  alone cannot establish that the ciphertexts are fresh or bounded.
 
 ## Cleanup
 

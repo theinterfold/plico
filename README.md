@@ -22,6 +22,12 @@ statement](crates/bfv/src/profile.rs) before accepting an ordered roster.
 authenticated publication and retains row zero for reuse. The fixed V1 setup
 is for public compatibility checks only. New ceremonies remain disabled.
 
+[`Client`](crates/bfv/src/client.rs) encrypts an ascending plaintext and
+lends its optional witness during that same call. [`Program`](crates/bfv/src/evaluation.rs)
+checks integer bounds for sums followed by products. Inspect the ordered
+stream separately in the guest and the application. The application must
+verify proofs, the receipt and its own input set before authorizing an output.
+
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of
 coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)

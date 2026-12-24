@@ -27,6 +27,14 @@ pub enum Error {
     InvalidMembers,
     InvalidShare,
     Unavailable,
+    /// Application evidence failed verification.
+    InvalidProof,
+    /// The verifier could not supply a verdict.
+    VerifierFailure,
+    /// Unsupported support or magnitude for ordinary integer semantics.
+    PlaintextRange,
+    /// Unsupported fresh fan-in or multiplicative depth.
+    NoiseBudget,
 }
 
 impl From<PolyError> for Error {

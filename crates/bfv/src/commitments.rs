@@ -12,6 +12,8 @@
 //! leaf, with `2^56` added to **each** slot, including padding. A decryption
 //! prefix keeps ascending order and leaves the remaining coefficients unbound.
 
+mod client;
+mod evaluation;
 mod key;
 mod profile;
 mod safe;
@@ -21,6 +23,10 @@ pub use crate::decryption::checked::{CheckedAggregates, CheckedOutput, Output};
 use crate::{Error, encryption::check_key, sharing::Committee};
 use ark_bn254::Fr;
 use ark_ff::PrimeField;
+pub use client::{Ciphertext, Client, ClientEvidence, Coins, Signals};
+pub use evaluation::{
+    Admission, Bounds, Evaluator, Occurrence, Plan, Program, ProofInput, ResultBinding, Run,
+};
 pub use key::{CommitteeKey, EnvelopeCommitment, Publication, RowCommitment};
 use plico_math::rns::{Coeff, Poly, Ring};
 pub use profile::{Profile, Request, Session};
