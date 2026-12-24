@@ -167,8 +167,10 @@ pub struct Run<'a> {
 
 impl Plan<'_> {
     /// Read exactly the ordered stream defined by the program. The reader
-    /// reports the full record length, even when it exceeds the buffer.
-    /// Only canonical records are supported, including unselected ones.
+    /// reports the full record length. Supply a buffer at least as large as
+    /// a ciphertext and the largest rejected entry allowed by the application.
+    /// An incomplete read always fails. A malformed entry can only be skipped:
+    /// bind its digest and a rejection tag without a mathematical commitment.
     pub fn inspect<'a>(
         &'a self,
         hashes: &'a Commitments,
@@ -181,7 +183,7 @@ impl Plan<'_> {
         let p = self.program;
         if records.len() != p.inputs.len()
             || words.len() != WORDS
-            || buffer.len() != Ciphertext::BYTES
+            || buffer.len() < Ciphertext::BYTES
         {
             return Err(PolyError::WrongLength.into());
         }
@@ -209,16 +211,32 @@ impl Plan<'_> {
         }
         h.update((records.len() as u64).to_le_bytes());
         for (i, (record, input)) in records.iter_mut().zip(p.inputs).enumerate() {
-            if read(i, buffer)? != buffer.len() {
-                return Err(PolyError::WrongLength.into());
-            }
-            *record = hashes.inspect(buffer, words)?;
+            let len = read(i, buffer)?;
+            let bytes = buffer.get(..len).ok_or(PolyError::WrongLength)?;
             h.update(input.metadata);
             h.update([input.group.unwrap_or(255)]);
             h.update((input.bounds.width as u64).to_le_bytes());
             h.update(input.bounds.maximum.to_le_bytes());
-            h.update(record.digest);
-            h.update(record.commitment);
+            match hashes.inspect(bytes, words) {
+                Ok(ct) => {
+                    *record = ct;
+                    h.update([1]);
+                    h.update(ct.digest);
+                    h.update(ct.commitment);
+                }
+                Err(
+                    Error::InvalidContext
+                    | Error::Arithmetic(PolyError::WrongLength | PolyError::NonCanonicalResidue),
+                ) if input.group.is_none() => {
+                    *record = Ciphertext {
+                        digest: Keccak256::digest(bytes).into(),
+                        commitment: [0; 32],
+                    };
+                    h.update([0]);
+                    h.update(record.digest);
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(Run {
             plan: self,

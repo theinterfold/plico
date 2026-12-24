@@ -198,8 +198,10 @@ with NTT tags and the coefficient packing used in D26.
 
 The verified program fixes each occurrence, its metadata, bounds and
 selection. `Plan::inspect` commits to the count and every ordered record
-using a Plico-specific Keccak transcript. It rejects malformed records even
-when unselected. Interfold must bind this statement to the verified image
+using a Plico-specific Keccak transcript. A canonical entry binds tag 1,
+digest and commitment. An unselected malformed entry binds tag 0 and its
+entire byte digest. A truncated read or selected malformed entry fails.
+Interfold must bind this statement to the verified image
 and its application root. The second pass reads each selected record once.
 The application independently verifies row zero, the ciphertext and the
 constraint proof over the same `k1`. Its duplicate policy applies separately.
@@ -211,5 +213,8 @@ The expression stores at most 15 two-component nodes for depth three.
 The larger operand depth bounds both inputs by the monotone recurrence
 in [the integer check](../../testing/v1-bounds.py). Relinearize each tensor
 with two canonical decompositions before another product can read it.
+The existing `CiphertextProduct` arithmetic primitive remains available
+for independent scaling checks. Its three raw arrays have no V1 encoding
+or admission path. The V1 evaluator only returns the final pair.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

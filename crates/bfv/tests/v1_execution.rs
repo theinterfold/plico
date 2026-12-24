@@ -34,6 +34,19 @@ fn check_the_program_before_reading_any_ciphertext() {
     assert!(program(&units[..5000], 1, &[]).validate().is_ok());
     assert!(program(&units, 1, &[]).validate().is_err());
     assert!(program(&units[..5000], 1, &[[0, 0]]).validate().is_err());
+    // At the middle coefficient 25·51² fits, 25·52² exceeds 65536.
+    // A scalar times a vector has just one summand per coefficient.
+    for (x, fits) in [(51, true), (52, false)] {
+        assert_eq!(
+            program(&[input(0, 25, x)], 1, &[[0, 0]]).validate().is_ok(),
+            fits
+        );
+    }
+    assert!(
+        program(&[input(0, 1, 256), input(1, 50, 255)], 2, &[[0, 1]])
+            .validate()
+            .is_ok()
+    );
     assert!(
         program(&[input(0, 25, 1), input(1, 26, 1)], 2, &[[0, 1]])
             .validate()
@@ -153,6 +166,23 @@ fn row_zero_to_a_conditional_product() {
         }
         signals.push(s);
     }
+    // Independent integer replay of the constant-row fixture and V1 SAFE.
+    // The verifier links the encoding of 2 to the same proof as both legs.
+    assert_eq!(
+        signals[0].k1,
+        seeded::digest("00df9c6f782e4b1c20721e100671dabd081021e90fa6933f071d39f4d76e3e01")
+    );
+    assert_eq!(
+        signals[0].ciphertext,
+        Ciphertext {
+            digest: seeded::digest(
+                "b9e0525e32a3997d6018d29393e071bdff15255ffa8d43d11ff5f863c31e6c1e"
+            ),
+            commitment: seeded::digest(
+                "28048b54a4a21a9dc93f97697fe4412ab021b54e10184503bd094fd8a62ab366"
+            ),
+        }
+    );
     let rules = [
         input(0, 1, 3),
         input(0, 1, 3),
@@ -184,7 +214,26 @@ fn row_zero_to_a_conditional_product() {
     let accepted = run.admit(verify).unwrap();
     // Each binding can be wrong with a perfectly canonical ciphertext.
     let proof = verify(0).unwrap();
+    assert!(matches!(
+        run.admit(|_| Err(Error::VerifierFailure)),
+        Err(Error::VerifierFailure)
+    ));
     for bad in [
+        ProofInput {
+            publication: Publication {
+                envelope: EnvelopeCommitment([9; 32]),
+                ..proof.publication
+            },
+            ..proof
+        },
+        ProofInput {
+            image: [9; 32],
+            ..proof
+        },
+        ProofInput {
+            parameters: [9; 32],
+            ..proof
+        },
         ProofInput {
             constrained: [9; 32],
             ..proof
@@ -224,6 +273,19 @@ fn row_zero_to_a_conditional_product() {
         .evaluate(&run, &mut scratch, &mut buffer, read)
         .unwrap();
     assert!(accepted.matches(&result));
+    // Decoding c₀ alone would miss lost c₁ terms, wrong gadget order or
+    // skipping both key switches. Check both components before decoding.
+    assert_eq!(
+        result.output,
+        Ciphertext {
+            digest: seeded::digest(
+                "64cf048e6ad1d94a7ce99c2c852fd2d7df7db28f64440bf8f9ca1626f3c36b80"
+            ),
+            commitment: seeded::digest(
+                "1333b5d2fc54ed456aeb5de176135a1e091eea8df047692b44ec9860308a4aae"
+            ),
+        }
+    );
     // A serialized product parses, but the original input proof cannot
     // authorize it. The fixture has s=0, so decode the first component.
     assert_eq!(hashes.inspect(&buffer, &mut work).unwrap(), result.output);
@@ -264,6 +326,92 @@ fn row_zero_to_a_conditional_product() {
                 .unwrap()
         )
     );
+    // An application can skip an invalid occurrence. Its complete bytes
+    // still enter the transcript. Pass two and proof admission skip it.
+    let rules = [
+        rules[0],
+        Occurrence {
+            group: None,
+            ..rules[1]
+        },
+    ];
+    let skipped = program(&rules, 1, &[]).validate().unwrap();
+    let mut large = vec![0; Ciphertext::BYTES + 1];
+    let mut earlier = None;
+    for length in [0, Ciphertext::BYTES, Ciphertext::BYTES + 1] {
+        let run = skipped
+            .inspect(
+                &hashes,
+                &key,
+                &mut recorded[..2],
+                &mut work,
+                &mut large,
+                |i, dst| {
+                    if i == 0 {
+                        read(0, &mut dst[..Ciphertext::BYTES])
+                    } else {
+                        dst.fill(1);
+                        Ok(length)
+                    }
+                },
+            )
+            .unwrap();
+        let admission = run
+            .admit(|i| {
+                assert_eq!(i, 0);
+                verify(i)
+            })
+            .unwrap();
+        let result = evaluator
+            .evaluate(&run, &mut scratch, &mut buffer, |i, dst| {
+                assert_eq!(i, 0);
+                read(i, dst)
+            })
+            .unwrap();
+        assert!(admission.matches(&result));
+        assert_eq!(result.output, signals[0].ciphertext);
+        assert_ne!(earlier, Some(result.root));
+        earlier = Some(result.root);
+    }
+    assert!(
+        skipped
+            .inspect(
+                &hashes,
+                &key,
+                &mut recorded[..2],
+                &mut work,
+                &mut large,
+                |_, _| Ok(0)
+            )
+            .is_err()
+    );
+    // Two successive squares require the second product to read the
+    // already relinearized previous node. 2⁴ = 16.
+    let square = program(&rules[..1], 1, &[[0, 0], [1, 1]])
+        .validate()
+        .unwrap();
+    let run = square
+        .inspect(
+            &hashes,
+            &key,
+            &mut recorded[..1],
+            &mut work,
+            &mut buffer,
+            read,
+        )
+        .unwrap();
+    evaluator
+        .evaluate(&run, &mut scratch, &mut buffer, read)
+        .unwrap();
+    hashes.inspect(&buffer, &mut work).unwrap();
+    decode(
+        &ring.import_coeffs(&work[..w]).unwrap(),
+        &fixtures::modulus(65537),
+        &mut values,
+        &mut vec![0; decode_words(ring).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(values[0], 16);
 }
 
 fn read_substitute<'a>(
