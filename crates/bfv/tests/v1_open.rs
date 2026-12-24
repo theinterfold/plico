@@ -560,19 +560,28 @@ fn authorized_product_and_late_replacement() {
                     ))),
                     Err(Error::InvalidShare)
                 ));
-                // One target cannot move to another slot, even if the anchors
-                // match and the store returns intact bytes. Change one field
-                // of the saved history at a time, before and after publication.
+                // Keep the requested reservation and sealed bytes intact.
+                // Matching anchors alone cannot authorize different dealer
+                // documents. Check each saved field on both recovery paths.
                 let mut other_member = published;
                 other_member.c4.slot.member = if member == 5 { 6 } else { 5 };
                 let mut other_index = published;
                 other_index.c4.slot.index = 1;
                 let mut other_key = published;
                 other_key.c4.slot.key[0] ^= 1;
+                let mut other_documents = published;
+                other_documents.c4.accepted[0] ^= 1;
+                let mut other_anchor = published;
+                other_anchor.c4.anchors[1].1[0] ^= 1;
+                let mut other_target = published;
+                other_target.output.target[0] ^= 1;
                 for alias in [
                     other_member,
                     other_index,
                     other_key,
+                    other_documents,
+                    other_anchor,
+                    other_target,
                     Reservation {
                         receipt: [8; 32],
                         ..published
