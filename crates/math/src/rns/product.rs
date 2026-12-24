@@ -23,6 +23,20 @@ pub struct PreparedLeft<'a> {
     evaluations: &'a [u64],
 }
 
+/// One contribution to an integer coefficient `RADIX·High + Low`.
+/// Each contribution fits `i128` separately. Their sum may exceed it.
+pub enum SplitProduct {
+    High(i128),
+    Low(i128),
+}
+
+impl SplitProduct {
+    /// Two balanced digits cover every centered input below 2⁶¹ in magnitude.
+    pub const RADIX: i64 = 1 << 31;
+    /// Maximum magnitude of either input digit, before multiplication.
+    pub const BOUND: u64 = (Self::RADIX / 2) as u64;
+}
+
 impl<'r> BoundedProduct<'r> {
     /// Require two auxiliary primes coprime to every ciphertext limb, at the
     /// same degree `n`. Their product must exceed `2n·left_bound·right_bound`.
@@ -139,22 +153,72 @@ impl<'r> BoundedProduct<'r> {
         scratch: &mut [u64],
         emit: impl FnMut(i128) -> Result<(), PolyError>,
     ) -> Result<(), PolyError> {
-        if left.ring() != self.ciphertext || right.ring() != self.ciphertext {
+        self.with_centered_factor(left.ring(), right, limb, scratch, |factor, work| {
+            factor.product(left.centered_limb(limb)?, work, emit)
+        })
+    }
+
+    /// Split the centered left limb as `B·h + l`, `B = 2³¹`. The left
+    /// bound applies to each digit and must be at least [`SplitProduct::BOUND`].
+    /// Emit all `n` high products, then all `n` low products, each indexed
+    /// from zero. The caller owns retained partial results. The same `4n`
+    /// scratch words cover both passes and are cleared after admission.
+    pub fn multiply_centered_split(
+        &self,
+        left: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        right: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        limb: usize,
+        scratch: &mut [u64],
+        mut emit: impl FnMut(usize, SplitProduct) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        self.with_centered_factor(left.ring(), right, limb, scratch, |factor, work| {
+            if self.bounds[0] < SplitProduct::BOUND {
+                return Err(PolyError::BoundExceeded);
+            }
+            let a = left.centered_limb(limb)?;
+            // |x| < 2⁶¹, hence |h| ≤ 2³⁰ and −2³⁰ ≤ l < 2³⁰ even
+            // at a negative tie. The right operand stays transformed.
+            const B: i64 = SplitProduct::RADIX;
+            let high = |x: i64| (x + B / 2) >> B.ilog2();
+            let mut j = 0;
+            factor.product(a.clone().map(high), work, |v| {
+                emit(j, SplitProduct::High(v))?;
+                j += 1;
+                Ok(())
+            })?;
+            j = 0;
+            factor.product(a.map(|x| x - B * high(x)), work, |v| {
+                emit(j, SplitProduct::Low(v))?;
+                j += 1;
+                Ok(())
+            })
+        })
+    }
+
+    fn with_centered_factor(
+        &self,
+        left: Ring<'_>,
+        right: &Poly<'_, Coeff, impl AsRef<[u64]>>,
+        limb: usize,
+        scratch: &mut [u64],
+        apply: impl FnOnce(&PreparedFactor<'_>, &mut [u64]) -> Result<(), PolyError>,
+    ) -> Result<(), PolyError> {
+        if left != self.ciphertext || right.ring() != self.ciphertext {
             return Err(PolyError::RingMismatch);
         }
         let n = self.ciphertext.degree();
         if scratch.len() < 4 * n {
             return Err(PolyError::WrongLength);
         }
-        let (a, b) = (left.centered_limb(limb)?, right.centered_limb(limb)?);
+        let b = right.centered_limb(limb)?;
         with_temporary_residues(scratch, |work| {
             let (left, right) = work.split_at_mut(2 * n);
             let right = self.prepare(b, self.bounds[1], right)?;
-            PreparedFactor {
+            let factor = PreparedFactor {
                 context: self,
                 right,
-            }
-            .product(a, left, emit)
+            };
+            apply(&factor, left)
         })
     }
 }

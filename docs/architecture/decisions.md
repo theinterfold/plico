@@ -24,11 +24,12 @@ authenticated records, proof adapters and persistence.
 | D16 | Accept parameters, draws and reservation callbacks from the caller. | Only the application can authenticate a restored share and prevent reuse across restarts. |
 | D17 | Share [generated fixtures](../../testing/fixtures.rs) across crates. | Keep consumer parameters, byte vectors and replay tools with each integration. |
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
-| D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
+| D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from the same signed equation per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
 | D20 | Keep [V1 SAFE](#d20-v1-safe) optional in BFV. | Share public permutation parameters across commitments. Arithmetic callers need no field or hash dependencies. |
 | D21 | [Prepare a recipient key](#d21-reuse-a-recipients-public-key) once per distribution. | Each row still needs its own authentication and coins. |
 | D22 | [Keep the scaling carry and start with the smaller prime](#d22-keep-the-exact-message-carry-and-lift-from-the-smaller-prime). | Avoid repeated division and reduction. |
 | D23 | [Borrow checked V1 inputs](#d23-check-v1-inputs-where-they-become-immutable). | Preserve the exact bytes through one authorized opening. |
+| D24 | [Split a wide partial decryption](#d24-split-a-wide-partial-decryption-into-two-exact-products) when only the digit products fit. | Reuse the transformed key and quotient storage. |
 
 ### D9: one reciprocal per modulus
 
@@ -118,5 +119,19 @@ polynomials. A restore repeats the checks. `open_checked` consumes the noise
 owner and asks the caller to confirm current authority and reserve the pair.
 On success the reservation takes the noise buffer. Until then the checked
 owner clears it on every exit. Each opening computes its own share and prefix.
+
+### D24: split a wide partial decryption into two exact products
+
+For `b = maxᵢ floor(qᵢ/2)`, keep one product per limb when `P > 2n·b²`.
+Otherwise write the centered ciphertext component as `c₁ = B·h + l` with
+`B = 2³¹`. Both digits have magnitude at most `2³⁰`. Require `P > 2n·2³⁰·b`
+before reservation. This costs one extra forward and inverse transform
+per auxiliary prime per limb. Both passes reuse the transformed key, the
+same two primes and the same scratch.
+
+Let `H = fold(h·s)` and `L = fold(l·s)`. Keep `H` in the quotient buffer.
+Center `H` as `dₕ = H + q·rₕ`, then center `L + B·dₕ + c₀ + e` to obtain
+`d` and `rₗ`. Substitution gives `r = B·rₕ + rₗ`. Each reduction fits
+`i128` even when `B·H + L` would overflow.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

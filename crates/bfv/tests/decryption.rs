@@ -36,6 +36,103 @@ fn insufficient_product_window_fails_before_reservation() {
 }
 
 #[test]
+fn split_window_uses_the_balanced_digit_bound() {
+    let n = 128;
+    let q = primes(n, 62, 1)[0];
+    let fields = [modulus(q)];
+    let group = Committee::new(Ring::new(n, &fields).unwrap(), &[1, 2], 2, 2).unwrap();
+    // At n=128, 2n·⌊q/2⌋·2³⁰ is just below 2⁹⁹. Two 49-bit primes
+    // fall short. Two 50-bit primes suffice, but doubling the digit
+    // bound would reject them. Neither pair covers the unsplit product.
+    let cutoff = 2 * n as u128 * u128::from(q / 2) * (1 << 30);
+    for bits in [49, 50] {
+        let ps = primes(n, bits, 2);
+        let p = u128::from(ps[0]) * u128::from(ps[1]);
+        let mut basis = Basis::new(n, &ps);
+        let aux = basis.transform();
+        let plan = Decryption::new(group, &aux, n);
+        if bits == 49 {
+            assert!(p < cutoff);
+            assert!(matches!(
+                plan,
+                Err(Error::Arithmetic(PolyError::InsufficientWindow))
+            ));
+        } else {
+            assert!(cutoff < p && p < 2 * cutoff);
+            plan.unwrap();
+        }
+    }
+}
+
+#[test]
+fn wide_products_keep_the_full_centered_quotient() {
+    let n = 8192;
+    let qs = primes(n, 60, 3);
+    let fields = qs.iter().copied().map(modulus).collect::<Vec<_>>();
+    let ring = Ring::new(n, &fields).unwrap();
+    let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
+    let mut basis = Basis::new(n, &primes(n, 62, 2));
+    let aux = basis.transform();
+    let dec = Decryption::new(group, &aux, 50).unwrap();
+    assert_eq!(dec.scratch_words(), 3 * ring.residue_count() + 4 * n);
+    let mut work = vec![99; dec.scratch_words() + 1];
+    let native = |f: fn(u64) -> u64| {
+        qs.iter()
+            .flat_map(|&q| core::iter::repeat_n(f(q), n))
+            .collect::<Vec<_>>()
+    };
+    let half = native(|q| q / 2);
+    let negative = native(|q| q / 2 + 1);
+    let zero = vec![0; ring.residue_count()];
+    let [key, minus, zero] = [&half, &negative, &zero].map(|x| ring.import_coeffs(x).unwrap());
+    for (sign, c1) in [(1_i128, &key), (-1, &minus), (0, &zero)] {
+        // For b=(q−1)/2 the last dense coefficient ±n·b² exceeds even
+        // u128. Nonzero c₀ and e together add q−1, testing the final carry.
+        let mut noise = half.clone();
+        let result = dec.open(
+            reserve(group, &mut noise),
+            [&key, c1],
+            &key,
+            &mut work,
+            |_, _, _| true,
+            |w| {
+                let mut quotients = w.quotients();
+                for (i, &q) in qs.iter().enumerate() {
+                    let q = i128::from(q);
+                    assert!((q / 2).pow(2).checked_mul(n as i128).is_none());
+                    for (j, d) in w.share().centered_limb(i)?.enumerate() {
+                        // j+1 positive products and n−1−j wraps. Divide b²
+                        // by q *before* scaling to avoid forming the wide sum.
+                        let count = sign * (2 * (j + 1) as i128 - n as i128);
+                        let square = (q / 2).pow(2);
+                        let low = count * (square % q) + q - 1;
+                        let carry = (low + q / 2).div_euclid(q);
+                        let r = quotients.next().unwrap();
+                        assert_eq!(i128::from(d), low - q * carry);
+                        assert_eq!(r, -count * (square / q) - carry);
+                        // A one-unit change preserves the residue but breaks
+                        // the integer identity, even after removing whole q's.
+                        assert_ne!(i128::from(d), low + (r + count * (square / q) + 1) * q);
+                    }
+                }
+                assert_eq!(quotients.next(), None);
+                if sign < 0 {
+                    return Err(Error::Unavailable);
+                }
+                Ok(())
+            },
+        );
+        let expected = if sign < 0 {
+            Err(Error::Unavailable)
+        } else {
+            Ok(())
+        };
+        assert_eq!(result, expected);
+        assert!(noise.iter().chain(&work).all(|&x| x == 0));
+    }
+}
+
+#[test]
 fn folded_share_and_native_prefix_use_the_same_coefficients() {
     let fields = [17, 97].map(modulus);
     let ring = Ring::new(8, &fields).unwrap();

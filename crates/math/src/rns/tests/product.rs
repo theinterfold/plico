@@ -28,13 +28,87 @@ fn centered_product_uses_each_operands_declared_limb() {
         assert_eq!(work, [0; 33]);
     }
     let other = t.ring().import_coeffs(a.residues()).unwrap();
-    for (b, i, len) in [(&other, 0, 32), (&a, 2, 32), (&a, 1, 31)] {
-        assert!(
-            product
-                .multiply_centered(&a, b, i, &mut work[..len], |_| panic!())
-                .is_err()
+    // Both rings have the same shape. A wrong left or right modulus
+    // changes the centered lift even when the words themselves are valid.
+    for (left, right, i, len, error) in [
+        (&other, &a, 0, 32, PolyError::RingMismatch),
+        (&a, &other, 0, 32, PolyError::RingMismatch),
+        (&a, &a, 2, 32, PolyError::InvalidBasis),
+        (&a, &a, 1, 31, PolyError::WrongLength),
+    ] {
+        assert_eq!(
+            product.multiply_centered(left, right, i, &mut work[..len], |_| panic!()),
+            Err(error)
         );
     }
+}
+
+#[test]
+fn split_products_keep_both_digits_of_each_signed_coefficient() {
+    let b = 1_i64 << 31;
+    let ct = [m((1 << 62) - 1)];
+    let ring = Ring::new(8, &ct).unwrap();
+    let aux = [m(998244353), m(2013265921)];
+    let mut table = [0; 16];
+    // Primitive 16th roots: 3^((p−1)/16) and 31^((q−1)/16).
+    let roots = [929031873, 196396260];
+    let t = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &roots, &mut table).unwrap();
+    let plan = BoundedProduct::new(ring, &t, SplitProduct::BOUND, 1).unwrap();
+    let max = (1_i64 << 61) - 1;
+    let values = [max, -max, b / 2, -b / 2, b / 2 - 1, -b / 2 - 1, b, -b];
+    let native = values.map(|x| x.rem_euclid(ct[0].value() as i64) as u64);
+    let a = ring.import_coeffs(&native).unwrap();
+    let x = ring.import_coeffs(&[0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+    let mut work = [99; 33];
+    let mut got = [0_i128; 8];
+    let mut count = 0;
+    plan.multiply_centered_split(&a, &x, 0, &mut work, |i, part| {
+        assert_eq!(i, count % 8);
+        match part {
+            SplitProduct::High(h) => {
+                assert!(count < 8);
+                got[i] = h * i128::from(b);
+            }
+            SplitProduct::Low(l) => {
+                assert!(count >= 8);
+                assert!(l.abs() <= i128::from(b / 2));
+                got[i] += l;
+            }
+        }
+        count += 1;
+        Ok(())
+    })
+    .unwrap();
+    // Multiplication by X negates the wrapped coefficient. The inputs hit
+    // both centered ties and the largest possible signed high digits.
+    let mut expected = values.map(i128::from);
+    expected.rotate_right(1);
+    expected[0] = -expected[0];
+    assert_eq!((got, count), (expected, 16));
+    assert_eq!(work, [0; 33]);
+    // A right operand over its declared bound must fail before either pass.
+    work.fill(99);
+    assert_eq!(
+        plan.multiply_centered_split(&x, &a, 0, &mut work, |_, _| panic!()),
+        Err(PolyError::BoundExceeded)
+    );
+    assert_eq!(work, [0; 33]);
+    // Both passes need the declared window, even if this input is tiny.
+    let short = BoundedProduct::new(ring, &t, SplitProduct::BOUND - 1, 1).unwrap();
+    assert_eq!(
+        short.multiply_centered_split(&x, &x, 0, &mut work, |_, _| panic!()),
+        Err(PolyError::BoundExceeded)
+    );
+    // A cancelled high pass must clear both transforms and skip the low pass.
+    work.fill(99);
+    assert_eq!(
+        plan.multiply_centered_split(&a, &x, 0, &mut work, |i, part| {
+            assert!(i == 0 && matches!(part, SplitProduct::High(_)));
+            Err(PolyError::WrongLength)
+        }),
+        Err(PolyError::WrongLength)
+    );
+    assert_eq!(work, [0; 33]);
 }
 
 #[test]

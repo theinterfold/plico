@@ -23,8 +23,9 @@ recipient key for several rows. With `v1`, [checked inputs](crates/bfv/src/check
 let a caller verify aggregates and an output once, then reserve and open
 with the same borrowed values. Each opening consumes one noise slot. Build
 [`Decryption`](crates/bfv/src/decryption.rs) and size its scratch before
-reserving a slot. Its two auxiliary primes must have product `P > 2n·b²`,
-where `b` is the largest centered coefficient magnitude in the committee ring.
+reserving a slot. For maximum centered magnitude `b` and auxiliary prime
+product `P`, partial decryption uses one product per limb if `P > 2n·b²`.
+Otherwise it uses two products if `P > 2n·b·2³⁰` and rejects smaller windows.
 
 Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms
 require degree `n ≥ 8` and primes congruent to `1` modulo `2n`. The
