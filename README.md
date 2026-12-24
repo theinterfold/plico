@@ -22,7 +22,8 @@ coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)
 shows how to recover from the shares each recipient decrypted.
 
 [`Transport::with_key`](crates/bfv/src/encryption.rs) prepares a public
-recipient key for several rows. With `v1`, [checked inputs](crates/bfv/src/checked.rs)
+recipient key for several rows. If `key_words()` reports `CapacityExceeded`,
+use `encrypt` directly. With `v1`, [checked inputs](crates/bfv/src/checked.rs)
 let a caller verify aggregates and an output once, then reserve and open
 with the same borrowed values. Each opening consumes one noise slot. Build
 [`Decryption`](crates/bfv/src/decryption.rs) and size its scratch before

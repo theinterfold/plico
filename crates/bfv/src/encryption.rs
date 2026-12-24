@@ -59,7 +59,6 @@ pub struct Transport<'a> {
     scale: u64,
     error_bound: u8,
     words: usize,
-    key_words: usize,
 }
 
 /// One authenticated public key, borrowed inside [`Transport::with_key`].
@@ -132,11 +131,11 @@ impl<'a> Transport<'a> {
         let max = ring.moduli().iter().map(Modulus::value).max().unwrap();
         let product = BoundedProduct::new(ring, aux, max / 2, 1)?;
         let size = ring.residue_count();
-        // Each ring and prepared operand already fits a slice of u64.
+        // Each ring fits a u64 slice. Serial rows use two auxiliary operands
+        // independent of the number of limbs in the optional prepared key.
         let encrypt = 4 * size + 2 * n + 2 * product.operand_words();
         let words = encrypt.max(size + n + decode_words(ring)?);
-        let key_words = 2 * product.prepared_words()?;
-        if words.max(key_words) > isize::MAX as usize / 8 {
+        if words > isize::MAX as usize / 8 {
             return Err(PolyError::CapacityExceeded.into());
         }
         Ok(Self {
@@ -147,7 +146,6 @@ impl<'a> Transport<'a> {
             scale: product_mod(ring, t),
             error_bound,
             words,
-            key_words,
         })
     }
 
@@ -158,8 +156,13 @@ impl<'a> Transport<'a> {
     }
 
     /// Two components across `k` transport and `m` auxiliary primes: `2kmn`.
-    pub fn key_words(&self) -> usize {
-        self.key_words
+    /// If this exceeds a slice, [`Self::encrypt`] remains available.
+    pub fn key_words(&self) -> Result<usize, PolyError> {
+        // prepared_words already bounds one component by isize::MAX / 8.
+        let words = 2 * self.product.prepared_words()?;
+        (words <= isize::MAX as usize / 8)
+            .then_some(words)
+            .ok_or(PolyError::CapacityExceeded)
     }
 
     /// Prepare one recipient's public key across rows. Authenticate its
@@ -175,7 +178,7 @@ impl<'a> Transport<'a> {
         authenticate: impl FnOnce([u8; 32], u8, [&[i64]; 2]) -> bool,
         use_key: impl FnOnce(&PreparedKey<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let words = self.key_words();
+        let words = self.key_words()?;
         if storage.len() < words {
             return Err(PolyError::WrongLength.into());
         }
