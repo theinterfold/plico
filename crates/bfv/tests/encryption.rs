@@ -67,6 +67,21 @@ fn with_row(test: impl FnOnce(Transport<'_>, Ring<'_>, Row<'_>)) {
             .encrypt::<()>(&invalid, &mut work, |_| panic!(), |_| panic!())
             .is_err()
     );
+    // With c₁ = 0 the phase is just c₀. Rounding 19·floor(Q·17/19)/Q
+    // gives 17, valid modulo t but outside F₁₇. Never offer it for approval.
+    let mut ct = [0; 32];
+    let phase = 97 * 113 * 17 / 19;
+    ct[7] = phase % 97;
+    ct[15] = phase % 113;
+    let secret = ring.import_coeffs(&[0; 16]).unwrap();
+    let mut out = [91; 8];
+    work.fill(92);
+    assert_eq!(
+        larger.decrypt(id, &ct, &secret, &mut out, &mut work, |_, _| panic!()),
+        Err(Error::InvalidShare)
+    );
+    assert_eq!(out, [91; 8]);
+    assert!(work.iter().all(|&x| x == 0));
     test(tx, ring, row)
 }
 

@@ -1,7 +1,7 @@
 # Security
 
 **Use Plico only with public inputs.** Validation reveals success or failure.
-Sampling retries, division and generated machine code have no constant-time
+Sampling retries, field operations and generated machine code have no constant-time
 guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
 
 ## Application responsibilities
@@ -59,7 +59,9 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
 ## Cleanup
 
 `Residue`, `Lift` and `Split` clear the stored scalar, sampled offset, split
-parts and carry on drop. Dealing clears its polynomial coefficients.
+parts and carry on drop. Every draw callback receives zeroed words. Dealing
+clears its polynomial coefficients and, on draw failure or unwinding, the
+entire admitted output limb. The caller clears earlier successful limbs.
 After a successful reservation, `Opening` clears the borrowed noise on drop,
 including on validation or worker failure. Callers of `Opening::reserve`
 clear refused inputs. `v1::Commitments::check_aggregates` takes responsibility
@@ -77,10 +79,11 @@ mixed-radix digits, projection, decoding, transport and partial decryption
 evidence. Fill temporary operands inside their scope.
 If a capacity check fails, the caller still owns both buffers.
 
-V1 clears each packed integer, the field word passed to the sponge and the
-four stored state words on drop. Field arithmetic branches on values. Digit
-temporaries, copies made during field conversion and permutation intermediates
-have no clearing guarantee. Only hash public inputs.
+V1 guards the signed packing input, shifted digit, packed integer, absorbed
+field word and four stored sponge words. C4 emits packed bytes directly to
+the caller, who clears them. Field arithmetic branches on values. Copies
+inside field conversions and permutation intermediates have no clearing
+guarantee. Only hash public inputs.
 
 Callers clear input storage, sampler state, partial and retained outputs,
 quotients, callback and worker copies, unguarded conversions and spare

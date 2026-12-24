@@ -7,7 +7,7 @@ use crate::{
     sampling::Purpose,
     sharing::Sharing,
     v1::{
-        Basis, CommitteeKey, Packing, Publication, Session, encode,
+        Basis, CommitteeKey, Packing, Publication, Session, encode_words,
         key::{pack, write_envelope},
     },
 };
@@ -151,12 +151,12 @@ pub struct RecoveredRow<'a> {
 
 impl RecoveredRow<'_> {
     /// C4 reverses the complete polynomial, then packs four shifted
-    /// native residues per field. Fields are big-endian.
+    /// native residues per field. The 240-bit integer is already canonical.
+    /// The callback owns and clears each big-endian carrier it receives.
     pub fn carriers(&self, mut emit: impl FnMut(Hash) -> Result<(), Error>) -> Result<(), Error> {
-        Packing::new(53).for_each(
-            self.message.iter().rev().copied().map(i128::from),
-            |field| emit(encode(field)),
-        )
+        Packing::new(53).for_each(self.message.iter().rev().copied().map(i128::from), |word| {
+            emit(encode_words(&word.0))
+        })
     }
 }
 

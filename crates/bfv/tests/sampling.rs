@@ -92,6 +92,8 @@ fn inclusive_offsets_and_independent_retry_counters() {
         for x in 0..=34 {
             let mut attempts = 0_u32;
             let v = sample(&[0; 32], p, x, |id, w| {
+                // A new attempt must not lend the rejected offset to the source.
+                assert_eq!(w, &[0]);
                 assert_eq!(id[13], tag);
                 assert_eq!(id[46..54], slot.to_le_bytes());
                 assert_eq!(id[54..58], x.to_le_bytes());
@@ -133,4 +135,28 @@ fn inclusive_offsets_and_independent_retry_counters() {
         .is_err()
     );
     assert_eq!(calls, 128);
+}
+
+#[test]
+fn division_carries_across_wide_split_words() {
+    // B = 2^126, K = 64. Use both words of B+e independently. A missing
+    // carry between long-division steps changes the quotient for q near 2^62.
+    let b = 1_u128 << 126;
+    for offset in [0, 1, b - 1, b, b + u128::from(u64::MAX), 2 * b] {
+        let lift = sample(&[3; 32], Smudging(0, [0, 1 << 62]), 0, |_, w| {
+            w.copy_from_slice(&[offset as u64, (offset >> 64) as u64]);
+            true
+        })
+        .unwrap();
+        let split = lift.split().unwrap();
+        for q in [3_i128, 97, (1 << 62) - 57] {
+            let x = (offset >> 64) as i128 * ((1_i128 << 64) % q) + i128::from(offset as u64)
+                - (b as i128 % q);
+            let h = (x + q / 2).div_euclid(q);
+            assert_eq!(
+                split.quotient(&Modulus::new(q as u64).unwrap()).unwrap(),
+                [h as u64, (h >> 64) as u64]
+            );
+        }
+    }
 }

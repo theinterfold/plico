@@ -375,7 +375,7 @@ impl<'a> Transport<'a> {
             let mut phase = product.into_coeffs();
             phase.try_add_assign(&a)?;
             decode(&phase, self.t, message, work)?;
-            if message.iter().any(|&v| v >= q) || !verify(id, message) {
+            if message.iter().fold(false, |bad, &v| bad | (v >= q)) || !verify(id, message) {
                 return Err(Error::InvalidShare);
             }
             out.copy_from_slice(message);

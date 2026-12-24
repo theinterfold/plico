@@ -58,6 +58,7 @@ fn mask_labels_and_exact_cutoff() {
     for (kind, tag, slot) in [(Sharing::Key, 6, 0_u64), (Sharing::Noise(513), 7, 513)] {
         let mut calls = 0;
         g.deal_limb(&zero, 1, job, kind, &mut rows, |id, w| {
+            assert_eq!(w, &[0], "mask from an earlier attempt");
             assert_eq!(id[13], tag);
             assert_eq!(id[46..54], slot.to_le_bytes());
             assert_eq!(id[54..], [0, 0, 0, 0, 1, 1 + calls / 2, calls % 2, 0, 0, 0]);
@@ -68,6 +69,47 @@ fn mask_labels_and_exact_cutoff() {
         })
         .unwrap();
         assert_eq!((calls, rows), (4, [5, 1, 2]));
+    }
+}
+
+#[test]
+fn failed_mask_draw_discards_the_entire_admitted_limb() {
+    // The first polynomial is 2−x mod 17. The source must see a fresh
+    // zero word for the second polynomial even though the first draw succeeded.
+    let basis = [Modulus::new(17).unwrap()];
+    let ring = Ring::new(2, &basis).unwrap();
+    let g = Committee::new(ring, &[1, 2, 3], 3, 2).unwrap();
+    let constant = ring.import_coeffs(&[2, 4]).unwrap();
+    for unwind in [false, true] {
+        let mut rows = [91; 6];
+        let mut calls = 0;
+        let mut prior = 0;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            g.deal_limb(
+                &constant,
+                0,
+                &[7; 32],
+                Sharing::Key,
+                &mut rows,
+                |_, word| {
+                    prior |= word[0];
+                    word[0] = u64::MAX;
+                    calls += 1;
+                    if calls == 2 && unwind {
+                        panic!("entropy unavailable");
+                    }
+                    calls == 1
+                },
+            )
+        }));
+        assert_eq!(calls, 2);
+        if unwind {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), Err(plico_bfv::Error::Unavailable));
+        }
+        assert_eq!(rows, [0; 6]);
+        assert_eq!(prior, 0);
     }
 }
 
