@@ -313,6 +313,14 @@ fn level_zero_product_rounds_at_the_exact_half_step() {
     target_pointer_width = "64",
     any(target_os = "linux", target_os = "macos")
 ))]
+#[path = "arithmetic/witness.rs"]
+mod witness;
+
+#[cfg(all(
+    feature = "v1",
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
 #[test]
 #[cfg_attr(debug_assertions, ignore = "native release allocation counts")]
 fn native_resource_limits() {
@@ -359,7 +367,7 @@ fn native_resource_limits() {
     });
     assert!(out[..n].iter().all(|&x| x == 32768));
     assert!(scratch.iter().all(|&x| x == 0));
-    let observed = format!(
+    let mut observed = format!(
         "v1-setup.requests {}\nv1-setup.bytes {}\n\
          small-square.requests {}\nsmall-square.scratch-bytes {}\n\
          small-decode.requests {}\nsmall-decode.scratch-bytes {}\n",
@@ -370,6 +378,7 @@ fn native_resource_limits() {
         decoded.count_total,
         scratch.len() * 8,
     );
+    witness::measure_rows(&mut observed);
     let limits = include_str!("../../../testing/native-limits.txt");
     assert!(observed == limits, "observed:\n{observed}limits:\n{limits}");
 }
