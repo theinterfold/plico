@@ -163,14 +163,21 @@ impl<'a> Client<'a> {
             return Err(PolyError::WrongLength.into());
         }
         with_temporary_residues(scratch, |work| {
-            if message.iter().any(|&m| m >= Profile::PLAINTEXT)
-                || coins.u.iter().any(|x| x.unsigned_abs() > 1)
-                || coins
-                    .e0
-                    .iter()
-                    .any(|x| x.unsigned_abs() > Profile::USER_ERROR)
-                || coins.e1.iter().any(|x| x.unsigned_abs() > Profile::ERROR)
-            {
+            // Check every admitted word before deciding whether to proceed.
+            let mut bad = false;
+            for &m in message {
+                bad |= m >= Profile::PLAINTEXT;
+            }
+            for &x in coins.u {
+                bad |= x.unsigned_abs() > 1;
+            }
+            for &x in coins.e0 {
+                bad |= x.unsigned_abs() > Profile::USER_ERROR;
+            }
+            for &x in coins.e1 {
+                bad |= x.unsigned_abs() > Profile::ERROR;
+            }
+            if bad {
                 return Err(PolyError::BoundExceeded.into());
             }
             let (pk, key) = self.key.row_zero();

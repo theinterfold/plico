@@ -445,7 +445,7 @@ impl Authorized<'_> {
                 message,
                 work,
             )?;
-            if message[Profile::WIDTH..].iter().any(|&v| v != 0) {
+            if message[Profile::WIDTH..].iter().fold(0, |acc, &v| acc | v) != 0 {
                 return Err(Error::PlaintextRange);
             }
             consume(C7 {

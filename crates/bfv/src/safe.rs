@@ -96,11 +96,12 @@ impl Packing {
     }
 
     fn digit(self, x: i128) -> Result<u128, Error> {
+        let x = Zeroizing::new(x);
         let offset = 1_i128 << (self.shift - 4);
-        if !(-offset..15 * offset).contains(&x) {
+        if !(-offset..15 * offset).contains(&*x) {
             return Err(Error::InvalidContext);
         }
-        Ok((x + offset) as u128)
+        Ok((*x + offset) as u128)
     }
 
     pub fn absorb(
@@ -108,27 +109,29 @@ impl Packing {
         sponge: &mut Sponge<'_>,
         row: impl ExactSizeIterator<Item = i128>,
     ) -> Result<(), Error> {
-        self.for_each(row, |field| sponge.push(field))
+        self.for_each(row, |word| {
+            sponge.push(Fr::from_bigint(*word).ok_or(Error::InvalidContext)?)
+        })
     }
 
     pub(super) fn for_each(
         self,
         mut row: impl ExactSizeIterator<Item = i128>,
-        mut emit: impl FnMut(Fr) -> Result<(), Error>,
+        mut emit: impl FnMut(&BigInt<4>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         // Start a new group at every limb or chunk. The final group's
         // unfilled slots encode coefficient zero, whose shifted digit is nonzero.
         for _ in 0..self.count(row.len()) {
             let mut word = Zeroizing::new(BigInt::<4>::default());
             for _ in 0..self.group {
-                let d = self.digit(row.next().unwrap_or(0))?;
+                let d = Zeroizing::new(self.digit(row.next().unwrap_or(0))?);
                 *word <<= self.shift;
                 // The shift vacates all digit bits, including the high
                 // four bits in the second word for 68-bit digits.
-                word.0[0] |= d as u64;
-                word.0[1] |= (d >> 64) as u64;
+                word.0[0] |= *d as u64;
+                word.0[1] |= (*d >> 64) as u64;
             }
-            emit(Fr::from_bigint(*word).ok_or(Error::InvalidContext)?)?;
+            emit(&word)?;
         }
         Ok(())
     }

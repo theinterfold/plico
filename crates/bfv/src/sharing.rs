@@ -25,6 +25,15 @@ pub struct Committee<'a> {
     quorum: usize,
 }
 
+// Do not return an earlier polynomial or an unused tail on source failure.
+struct PendingLimb<'a>(&'a mut [u64]);
+
+impl Drop for PendingLimb<'_> {
+    fn drop(&mut self) {
+        with_temporary_residues(self.0, |_| ());
+    }
+}
+
 impl<'a> Committee<'a> {
     /// Validate a permutation of 1..=n and `2 ≤ quorum ≤ roster_size ≤ n`.
     /// The caller sets both sizes according to its authorization policy.
@@ -63,7 +72,8 @@ impl<'a> Committee<'a> {
     }
 
     /// One limb in row-major order. Supply independent uniform words for each
-    /// draw ID. Discard and clear all output on any failure, including a retry.
+    /// draw ID. Each attempt borrows a zero word. After the input checks,
+    /// failure or unwinding clears the whole limb. The caller clears success.
     pub fn deal_limb(
         &self,
         constant: &Poly<'_, Coeff, impl AsRef<[u64]>>,
@@ -100,6 +110,7 @@ impl<'a> Committee<'a> {
             bound = v;
             window += 1;
         }
+        let mut pending = PendingLimb(out);
         let mut coefficients = [0; u8::MAX as usize];
         with_temporary_residues(&mut coefficients[..self.quorum], |a| {
             for j in 0..n {
@@ -107,6 +118,7 @@ impl<'a> Committee<'a> {
                 for (power, c) in a.iter_mut().enumerate().skip(1) {
                     let id = draw_id(job, tag, slot, j as u32, limb as u8, power as u8);
                     *c = retry(id, |id| {
+                        *c = 0;
                         if !draw(id, core::slice::from_mut(c)) {
                             return Err(Error::Unavailable);
                         }
@@ -116,7 +128,7 @@ impl<'a> Committee<'a> {
                         Ok((lo >= cutoff).then_some(hi))
                     })?;
                 }
-                for (row, &x) in out.chunks_exact_mut(n).zip(self.coordinates) {
+                for (row, &x) in pending.0.chunks_exact_mut(n).zip(self.coordinates) {
                     let mut y = 0_u64;
                     for block in a.rchunks(window) {
                         let sum = block
@@ -128,8 +140,10 @@ impl<'a> Committee<'a> {
                     row[j] = y;
                 }
             }
-            Ok(())
-        })
+            Ok::<_, Error>(())
+        })?;
+        pending.0 = &mut [];
+        Ok(())
     }
 
     /// Select after verification. Sort both lists by increasing member ID,

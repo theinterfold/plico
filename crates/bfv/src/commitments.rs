@@ -61,8 +61,12 @@ impl Basis {
 }
 
 fn encode(x: Fr) -> [u8; 32] {
+    encode_words(&x.into_bigint().0)
+}
+
+fn encode_words(words: &[u64; 4]) -> [u8; 32] {
     let mut bytes = [0; 32];
-    for (dst, word) in bytes.rchunks_exact_mut(8).zip(x.into_bigint().0) {
+    for (dst, word) in bytes.rchunks_exact_mut(8).zip(words) {
         dst.copy_from_slice(&word.to_be_bytes());
     }
     bytes

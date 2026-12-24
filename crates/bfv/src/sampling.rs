@@ -81,8 +81,9 @@ pub struct Lift<const N: usize> {
     split: Option<usize>,
 }
 
-/// Fill every requested word or return false. Exhausting the retry budget
-/// fails instead of reducing a biased sample modulo the range.
+/// Fill every requested word or return false. Each attempt starts with zeros.
+/// Exhausting the retry budget fails instead of reducing a biased sample
+/// modulo the range.
 pub fn sample<const N: usize>(
     job: &[u8; 32],
     purpose: Purpose<N>,
@@ -117,6 +118,7 @@ pub fn sample<const N: usize>(
     };
     retry(draw_id(job, tag, slot, index, 0, 0), |id| {
         let w = &mut lift.offset[..=last];
+        w.fill(0);
         if !draw(id, w) {
             return Err(Error::Unavailable);
         }
@@ -214,6 +216,7 @@ impl<const N: usize> Split<N> {
 
     /// Signed two's complement h satisfying
     /// `high·(2^K mod q)+low−(B mod q) = center_q(e)+qh` for odd q.
+    /// The caller clears the returned words.
     pub fn quotient(&self, m: &Modulus) -> Result<[u64; N], Error> {
         let q = m.value();
         if q.is_multiple_of(2) {
@@ -232,10 +235,14 @@ impl<const N: usize> Split<N> {
                 w[i] = z as u64;
                 carry = z >> 64;
             }
+            // Each half is below 2^(32N), so the biased numerator is
+            // below q·2^(64N). The first carry and every remainder are
+            // below q: each quotient digit fits a word. Use the existing
+            // reciprocal instead of dividing the sampled numerator.
             for x in w.iter_mut().rev() {
-                let z = (carry << 64) | u128::from(*x);
-                *x = (z / u128::from(q)) as u64;
-                carry = z % u128::from(q);
+                let (digit, rem) = m.div_rem((carry << 64) | u128::from(*x));
+                *x = digit as u64;
+                carry = u128::from(rem);
             }
             let mut borrow = true;
             Ok(core::array::from_fn(|i| {

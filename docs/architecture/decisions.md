@@ -320,4 +320,14 @@ concurrent tests. Review its unsafe forwarding and thread-local state on upgrade
 Update [limits](../../testing/native-limits.txt) with each improvement.
 CI rejects stale values and [increases against the base](../../testing/native-limits.py).
 
+### D32: keep intermediate words within their operation
+
+The [sampler](../../crates/bfv/src/sampling.rs) clears the draw destination
+before every attempt. Split quotients use the modulus reciprocal for each
+word, including the carry from the previous word. Retry counts still vary.
+The [C4 carrier](../../crates/bfv/src/fixture/recovery.rs) fits in 240 bits,
+so it can borrow the guarded packing integer and export its bytes directly.
+Only sponge absorption needs the conversion into a field element. See the
+[cleanup limits](../../SECURITY.md#cleanup) before considering private use.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
