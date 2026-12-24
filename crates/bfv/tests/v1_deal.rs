@@ -328,6 +328,13 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
         view.accept(wrong, &dealers, |_, _| panic!()),
         Err(Error::InvalidContext)
     ));
+    // Both rosters have H members. Sorting the documents and pairing them
+    // by rank would silently put dealer 2's contribution in dealer 1's slot.
+    let replaced = Session::new(profile, request, &[0, 1]).unwrap();
+    assert!(matches!(
+        view.accept(replaced, &dealers, |_, _| Ok(())),
+        Err(Error::InvalidMembers)
+    ));
     // The duplicate has a valid document for dealer 0. Silently selecting
     // the first match for each party would lose the extra submission.
     let duplicate = view
