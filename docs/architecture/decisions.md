@@ -38,6 +38,7 @@ authenticated records, proof adapters and persistence.
 | D30 | [Reuse the four tensor inputs](#d30-reuse-the-four-tensor-inputs). | The fourth buffer can hold the remainder once the three products are written. |
 | D31 | [Check native allocation counts](#d31-native-resource-limits). | Detect hidden heap work separately from caller-provided scratch. |
 | D32 | [Scope intermediate words to one operation](#d32-keep-intermediate-words-within-their-operation). | Limit reuse of draw, quotient and packing temporaries. |
+| D33 | [Reuse transport scratch before encryption](#d33-reuse-transport-scratch-before-encryption). | A dealer finishes the share matrix before preparing a recipient key. |
 
 ### D9: one reciprocal per modulus
 
@@ -313,8 +314,8 @@ length to check and avoids advancing two independent chunk iterators.
 ### D31: native resource limits
 
 The [release test](../../crates/bfv/tests/arithmetic.rs) measures V1
-commitment setup, a Small square, decoding and
-[two witness paths](../../crates/bfv/tests/arithmetic/witness.rs) on one
+commitment setup, a Small square, decoding,
+[C0, a complete deal, C3 and C6](../../crates/bfv/tests/arithmetic/witness.rs) on one
 thread. Use the pinned Rust toolchain, all features and default release flags on 64-bit
 Linux or macOS. Count allocation requests inside each operation and size
 caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
