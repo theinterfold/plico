@@ -350,8 +350,8 @@ fn native_resource_limits() {
     check_dense(&qs, n, t.value(), 1, &out);
     assert!(work.iter().all(|&x| x == 0));
 
-    // tM/Q = 32768.5 − t/(2Q). A canonical wrap or rounding up changes
-    // every output. Include construction of the single-target projection.
+    // tM/Q = 32768.5 − t/(2Q). Rounding up changes every output.
+    // Include construction of the single-target projection.
     let mut scratch = vec![93; decode_words(ring).unwrap()];
     let decoded = measure(|| {
         let phase = ring.import_coeffs(&inputs[0]).unwrap();

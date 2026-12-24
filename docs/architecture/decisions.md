@@ -314,9 +314,9 @@ Linux or macOS. Count allocation requests inside each operation and size
 caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
 
 [allocation-counter 0.8.1](https://github.com/fornwall/allocation-counter/tree/97fedeb4fcc7d307461f2b643d6dcf29bc3a5a9e)
-adds one test dependency with no dependencies of its own. Its system
-allocator wrapper counts only the current thread, isolating concurrent
-tests. Review its unsafe forwarding and thread-local state on upgrades.
+is a test dependency (MIT or Apache-2.0) with no dependencies of its own.
+Its system allocator wrapper counts only the current thread, isolating
+concurrent tests. Review its unsafe forwarding and thread-local state on upgrades.
 Update [limits](../../testing/native-limits.txt) with each improvement.
 CI rejects stale values and [increases against the base](../../testing/native-limits.py).
 
