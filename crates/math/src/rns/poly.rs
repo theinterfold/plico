@@ -34,7 +34,7 @@ pub enum PolyError {
     InvalidBasis,
     /// The public reconstruction window is too small for the declared product.
     InsufficientWindow,
-    /// An operand exceeded its declared magnitude.
+    /// An operand or its declared result exceeds the required range.
     BoundExceeded,
 }
 

@@ -26,13 +26,89 @@ fn insufficient_product_window_fails_before_reservation() {
     let fields = [modulus(257)];
     let ring = Ring::new(8, &fields).unwrap();
     let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
-    let mut basis = Basis::new(8, &[17, 97]);
-    // Even 8 products of 1 and 128 can exceed floor(17·97/2) = 824.
-    // Reject the plan without consulting a ciphertext or taking a noise slot.
-    assert!(matches!(
-        Decryption::new(group, &basis.transform(), 3),
-        Err(Error::Arithmetic(PolyError::InsufficientWindow))
-    ));
+    // Even 17·97·113 < 2·8·128². Reject before taking a slot.
+    // Conversely, a single 20-bit prime already covers the full range.
+    for ps in [&[17, 97][..], &[17, 97, 113]] {
+        let mut basis = Basis::new(8, ps);
+        assert!(matches!(
+            Decryption::new(group, &basis.transform(), 3),
+            Err(Error::Arithmetic(PolyError::InsufficientWindow))
+        ));
+    }
+    let mut basis = Basis::new(8, &primes(8, 20, 1));
+    let aux = basis.transform();
+    let dec = Decryption::new(group, &aux, 3).unwrap();
+    let key = ring.import_coeffs(&[128; 8]).unwrap();
+    let zero = ring.import_coeffs(&[0; 8]).unwrap();
+    let mut work = [99; 40];
+    dec.open(
+        reserve(group, &mut [0; 8]),
+        [&zero, &key],
+        &key,
+        &mut work,
+        |_, _, _| true,
+        |w| {
+            // No wraps at degree 7: 8·128² = 510·257+2.
+            assert_eq!(w.quotients().next_back(), Some(-510));
+            assert_eq!(w.share().residues()[7], 2);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(work, [0; 40]);
+}
+
+#[test]
+fn wide_quotients_use_the_current_limb_even_for_a_small_field() {
+    let n = 64;
+    let qs = [3, primes(n, 62, 1)[0]];
+    let fields = qs.map(modulus);
+    let ring = Ring::new(n, &fields).unwrap();
+    let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
+    // The large limb requires the wide plan for both fields. The small
+    // middle radix catches treating a previous digit as reduced modulo 257.
+    let mut ps = primes(n, 61, 2);
+    ps.insert(1, 257);
+    let mut basis = Basis::new(n, &ps);
+    let aux = basis.transform();
+    let dec = Decryption::new(group, &aux, n).unwrap();
+    let mut work = vec![99; dec.scratch_words()];
+    let [a, b, s, mut noise] = [3, 5, 7, 11].map(|step| {
+        qs.into_iter()
+            .flat_map(|q| (0..n as u64).map(move |j| (q / 2 + j * step) % q))
+            .collect::<Vec<_>>()
+    });
+    let [a, b, s] = [&a, &b, &s].map(|v| ring.import_coeffs(v).unwrap());
+    dec.open(
+        reserve(group, &mut noise),
+        [&a, &b],
+        &s,
+        &mut work,
+        |_, _, _| true,
+        |w| {
+            let mut r = w.quotients();
+            for (i, q) in qs.map(i128::from).into_iter().enumerate() {
+                let center = |x: i128| (x + q / 2).rem_euclid(q) - q / 2;
+                let at = |step, j: usize| center(q / 2 + step * j as i128);
+                for (j, d) in w.share().centered_limb(i)?.enumerate() {
+                    // Schoolbook over Z, splitting each term before adding.
+                    // The unreduced total can exceed i128; either sum fits.
+                    let mut low = at(3, j) + at(11, j);
+                    let mut whole = 0;
+                    for k in 0..n {
+                        let term = at(5, k) * at(7, (j + n - k) % n) * if k > j { -1 } else { 1 };
+                        low += term % q;
+                        whole += term / q;
+                    }
+                    assert_eq!(i128::from(d), center(low));
+                    assert_eq!(r.next(), Some((center(low) - low) / q - whole));
+                }
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(noise.iter().chain(&work).all(|&x| x == 0));
 }
 
 #[test]
@@ -66,15 +142,27 @@ fn split_window_uses_the_balanced_digit_bound() {
 
 #[test]
 fn wide_products_keep_the_full_centered_quotient() {
+    // Three 62-bit or five 30-bit primes cover the full product. The
+    // remaining bases require a split. Four 26-bit primes have less than
+    // twice the required capacity, so a doubled digit bound would fail.
+    for (bits, count) in [(62, 2), (62, 3), (26, 4), (30, 4), (30, 5)] {
+        check_wide_product(bits, count);
+    }
+}
+
+fn check_wide_product(bits: u32, count: usize) {
     let n = 8192;
     let qs = primes(n, 60, 3);
     let fields = qs.iter().copied().map(modulus).collect::<Vec<_>>();
     let ring = Ring::new(n, &fields).unwrap();
     let group = Committee::new(ring, &[1, 2], 2, 2).unwrap();
-    let mut basis = Basis::new(n, &primes(n, 62, 2));
+    let mut basis = Basis::new(n, &primes(n, bits, count));
     let aux = basis.transform();
     let dec = Decryption::new(group, &aux, 50).unwrap();
-    assert_eq!(dec.scratch_words(), 3 * ring.residue_count() + 4 * n);
+    assert_eq!(
+        dec.scratch_words(),
+        3 * ring.residue_count() + 2 * count * n
+    );
     let mut work = vec![99; dec.scratch_words() + 1];
     let native = |f: fn(u64) -> u64| {
         qs.iter()

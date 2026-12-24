@@ -98,6 +98,49 @@ fn check_equations(row: &Row<'_>, w: &Evidence<'_>) {
 }
 
 #[test]
+fn transport_sizes_each_component_for_the_auxiliary_basis() {
+    with_row(|_, ring, row| {
+        let m = |q| Modulus::new(q).unwrap();
+        let fields = [m(17)];
+        let group = Committee::new(Ring::new(8, &fields).unwrap(), &[3, 1, 4, 2], 3, 2).unwrap();
+        let mut dt = [0; 16];
+        let ntt = NegacyclicNtt::new(ring, &[8, 35], &mut dt).unwrap();
+        // One 1009 prime suffices for 2·8·56. Extra limbs must change the
+        // stride of each prepared key component without changing the witness.
+        let primes = [1009, 241, 193, 257].map(m);
+        for count in [1, 4] {
+            let mut table = vec![0; 8 * count];
+            let aux = NegacyclicNtt::new(
+                Ring::new(8, &primes[..count]).unwrap(),
+                &[62, 44, 3, 2][..count],
+                &mut table,
+            )
+            .unwrap();
+            let tx = Transport::new(group, &ntt, &fields[0], &aux, 3).unwrap();
+            assert_eq!(tx.key_words(), Ok(2 * 16 * count));
+            assert_eq!(tx.scratch_words(), 4 * 16 + 2 * 8 + 2 * 8 * count);
+            let mut work = vec![99; tx.scratch_words()];
+            let mut key = vec![99; tx.key_words().unwrap() + 1];
+            let check = |w: Evidence<'_>| {
+                check_equations(&row, &w);
+                Ok(())
+            };
+            tx.encrypt(&row, &mut work, |_| true, check).unwrap();
+            tx.with_key(
+                [9; 32],
+                row.id.recipient,
+                row.key,
+                &mut key,
+                |_, _, _| true,
+                |pk| pk.encrypt([9; 32], &row, &mut work, |_| true, check),
+            )
+            .unwrap();
+            assert!(work.iter().chain(&key).all(|&x| x == 0));
+        }
+    })
+}
+
+#[test]
 fn prepared_key_checks_each_row_and_clears_on_failure() {
     with_row(|tx, _, row| {
         // −56 fits the second limb (113) but is out of range for the first (97).
@@ -108,7 +151,7 @@ fn prepared_key_checks_each_row_and_clears_on_failure() {
             ..row
         };
         let mut work = vec![99; tx.scratch_words() + 1];
-        let mut storage = vec![99; tx.key_words() + 1];
+        let mut storage = vec![99; tx.key_words().unwrap() + 1];
         let session = [5; 32];
         let bind = |s, recipient, key: [&[i64]; 2]| {
             s == session && recipient == row.id.recipient && key == row.key
@@ -258,7 +301,8 @@ fn one_key_for_twelve_labelled_rows() {
         let ntt = NegacyclicNtt::new(ring, &[8, 35], &mut dt).unwrap();
         let aux = NegacyclicNtt::new(Ring::new(8, &aux).unwrap(), &[3, 44], &mut pt).unwrap();
         let tx = Transport::new(group, &ntt, &fields[5], &aux, 3).unwrap();
-        let (mut work, mut table) = (vec![0; tx.scratch_words()], vec![0; tx.key_words()]);
+        let mut work = vec![0; tx.scratch_words()];
+        let mut table = vec![0; tx.key_words().unwrap()];
         let h = Commitments::default();
         let anchor = h.transport_key(ring, row.key).unwrap();
         let session = [7; 32];
@@ -374,4 +418,51 @@ fn validate_before_authentication_and_bind_the_whole_row() {
         assert_eq!(late, Err(Error::Unavailable));
         assert!(work.iter().all(|&x| x == 0));
     })
+}
+
+#[path = "../../../testing/fixtures.rs"]
+mod fixtures;
+
+#[test]
+fn serial_transport_is_independent_of_prepared_key_capacity() {
+    use fixtures::{Basis, degrees, modulus, primes};
+    use plico_math::rns::PolyError;
+
+    // At n=8192 and k=m=128 the two prepared components would take
+    // exactly 2 GiB, one word beyond the wasm32 slice limit. The row
+    // needs just 48.125 MiB. At n=16384 even one component is too big.
+    let k = 128;
+    let fields = [modulus(17)];
+    for n in degrees().filter(|&n| n >= 4096) {
+        let group = Committee::new(Ring::new(n, &fields).unwrap(), &[1, 2], 2, 2).unwrap();
+        let mut transport = Basis::new(n, &primes(n, 30, k));
+        let ntt = transport.transform();
+        let ps = primes(n, 31, 128);
+        for m in [127, 128] {
+            let mut basis = Basis::new(n, &ps[..m]);
+            let aux = basis.transform();
+            let tx = Transport::new(group, &ntt, &fields[0], &aux, 3).unwrap();
+            assert_eq!(tx.scratch_words(), 4 * n * k + 2 * n + 2 * n * m);
+            let words = 2 * k * m * n;
+            let error = if words > isize::MAX as usize / 8 {
+                assert_eq!(tx.key_words(), Err(PolyError::CapacityExceeded));
+                PolyError::CapacityExceeded
+            } else {
+                assert_eq!(tx.key_words(), Ok(words));
+                PolyError::WrongLength
+            };
+            // Neither failure admits storage or authenticates a key.
+            let mut storage = [99];
+            let result = tx.with_key::<()>(
+                [0; 32],
+                1,
+                [&[]; 2],
+                &mut storage,
+                |_, _, _| panic!(),
+                |_| panic!(),
+            );
+            assert_eq!(result, Err(Error::Arithmetic(error)));
+            assert_eq!(storage, [99]);
+        }
+    }
 }

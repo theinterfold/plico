@@ -152,9 +152,6 @@ fn exact_products_keep_wrap_sign_and_zero_length_convention() {
             let result = factor.multiply(&[4; 8], &mut work, |_| panic!());
             assert_eq!(result, Err(PolyError::BoundExceeded));
             assert_eq!(work, [0; 16]);
-            let result = factor.multiply(&[1; 8], &mut work, |_| Err(PolyError::WrongLength));
-            assert_eq!(result, Err(PolyError::WrongLength));
-            assert_eq!(work, [0; 16]);
             Ok(())
         })
         .unwrap();
@@ -289,6 +286,128 @@ fn last_pair_of_distinguishable_signed_products() {
                 Ok(())
             })
             .unwrap();
+    }
+}
+
+#[test]
+fn signed_window_uses_every_prime_in_either_order() {
+    let ct = [m(193)];
+    let ring = Ring::new(8, &ct).unwrap();
+    // At n=8, 17=16·1+1 and 17·97·113=16·11646+1. The last
+    // coefficient can reach either endpoint of the centered interval.
+    // Dropping even the smallest prime loses the full signed range.
+    for (primes, roots, bound) in [
+        (&[17][..], &[3][..], 1),
+        (&[17, 97, 113], &[3, 8, 35], 11646),
+        (&[113, 97, 17], &[35, 8, 3], 11646),
+    ] {
+        let fields = primes.iter().copied().map(m).collect::<vec::Vec<_>>();
+        let aux = Ring::new(8, &fields).unwrap();
+        let words = aux.residue_count();
+        let mut table = vec![0; words];
+        let t = NegacyclicNtt::new(aux, roots, &mut table).unwrap();
+        let plan = BoundedProduct::new(ring, &t, bound, 1).unwrap();
+        assert!(matches!(
+            BoundedProduct::new(ring, &t, bound + 1, 1),
+            Err(PolyError::InsufficientWindow)
+        ));
+        let mut right = vec![99; words + 1];
+        let mut work = vec![99; words + 1];
+        plan.with_factor(&[1; 8], &mut right, |factor| {
+            for a in [bound as i64, -(bound as i64)] {
+                let mut got = vec![];
+                factor.multiply(&[a; 8], &mut work, |x| {
+                    got.push(x);
+                    Ok(())
+                })?;
+                // At degree j there are j+1 positive terms and 7−j wraps.
+                assert_eq!(got, [-6, -4, -2, 0, 2, 4, 6, 8].map(|c| c * i128::from(a)));
+                assert!(work.iter().all(|&x| x == 0));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(right.iter().all(|&x| x == 0));
+        // Even a redundant last prime must be disjoint from composite limbs.
+        let shared = [m(3 * primes.last().unwrap())];
+        assert!(matches!(
+            BoundedProduct::new(Ring::new(8, &shared).unwrap(), &t, 1, 1),
+            Err(PolyError::RingMismatch)
+        ));
+    }
+}
+
+#[test]
+fn consumer_error_stops_scalar_delivery_and_clears_both_operands() {
+    let ct = [m(193)];
+    let ring = Ring::new(8, &ct).unwrap();
+    let primes = [17, 97, 113, 241].map(m);
+    for count in 1..=4 {
+        let aux = Ring::new(8, &primes[..count]).unwrap();
+        let mut table = vec![0; aux.residue_count()];
+        let t = NegacyclicNtt::new(aux, &[3, 8, 35, 44][..count], &mut table).unwrap();
+        let plan = BoundedProduct::new(ring, &t, 1, 1).unwrap();
+        let mut work = vec![99; plan.operand_words() + 1];
+        let mut right = work.clone();
+        let mut seen = 0;
+        let result = plan.with_factor(&[1; 8], &mut right, |factor| {
+            factor.multiply(&[1; 8], &mut work, |x| {
+                // j+1 positive terms minus 7−j wraps. Stop after three
+                // coefficients on both the two-prime and general lifts.
+                assert_eq!(x, 2 * seen - 6);
+                seen += 1;
+                if seen == 3 {
+                    Err(PolyError::WrongLength)
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        assert_eq!(result, Err(PolyError::WrongLength));
+        assert_eq!(seen, 3);
+        assert!(work.iter().chain(&right).all(|&x| x == 0));
+    }
+}
+
+#[test]
+fn prepared_stride_and_last_root_are_bound_before_delivery() {
+    let fields = [m(7), m(11)];
+    let ring = Ring::new(8, &fields).unwrap();
+    let primes = [17, 97, 113].map(m);
+    let aux = Ring::new(8, &primes).unwrap();
+    let mut table = [0; 24];
+    let t = NegacyclicNtt::new(aux, &[3, 8, 35], &mut table).unwrap();
+    let plan = BoundedProduct::new(ring, &t, 3, 1).unwrap();
+    let mut storage = [0; 48];
+    let prepared = plan.prepare_left(&[3; 16], &mut storage).unwrap();
+    // All buffers have room for limb 1 even at the wrong stride. Changing
+    // only the final root to −ψ must also fail. An independently built plan
+    // with the same roots and a wider window can reuse this preparation.
+    for (count, root, expected) in [
+        (2, 35, Err(PolyError::RingMismatch)),
+        (3, 113 - 35, Err(PolyError::OrderMismatch)),
+        (3, 35, Ok(())),
+    ] {
+        let roots = [3, 8, root];
+        let mut table = [0; 24];
+        let aux = Ring::new(8, &primes[..count]).unwrap();
+        let t = NegacyclicNtt::new(aux, &roots[..count], &mut table[..8 * count]).unwrap();
+        let other = BoundedProduct::new(ring, &t, 4, 1).unwrap();
+        let (mut right, mut work) = ([77; 25], [99; 25]);
+        let mut got = vec![];
+        let result = other.with_factor(&[1; 8], &mut right, |factor| {
+            factor.multiply_prepared(&prepared, 1, &mut work, |x| {
+                got.push(x);
+                Ok(())
+            })
+        });
+        assert_eq!(result, expected);
+        if expected.is_ok() {
+            assert_eq!(got, [-18, -12, -6, 0, 6, 12, 18, 24]);
+        } else {
+            assert!(got.is_empty());
+        }
+        assert_eq!((right, work), ([0; 25], [0; 25]));
     }
 }
 
