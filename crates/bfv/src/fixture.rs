@@ -44,13 +44,18 @@ fn draw(id: &[u8; 64], out: &mut [u64]) -> bool {
     true
 }
 
-fn small(job: &Hash, purpose: Purpose<1>, index: usize) -> Result<i64, Error> {
+fn small(
+    job: &Hash,
+    purpose: Purpose<1>,
+    index: usize,
+    source: impl FnMut(&[u8; 64], &mut [u64]) -> bool,
+) -> Result<i64, Error> {
     let b = match purpose {
         Purpose::Secret | Purpose::Ephemeral => 1,
         Purpose::Error(_, b) => i64::from(b),
         _ => return Err(Error::InvalidContext),
     };
-    Ok(sample(job, purpose, index as u32, draw)?.offset()[0] as i64 - b)
+    Ok(sample(job, purpose, index as u32, source)?.offset()[0] as i64 - b)
 }
 
 /// The application authenticates all three fields before restoring a key.
@@ -199,7 +204,7 @@ impl<'a> Fixture<'a> {
                 let mut j = 0;
                 s.multiply(&a[i * N..][..N], left, |x| {
                     // Same error in each limb. |x| < 2^68.
-                    let error = small(job, Purpose::Error(0, Profile::ERROR), j)
+                    let error = small(job, Purpose::Error(0, Profile::ERROR), j, draw)
                         .map_err(|_| PolyError::BoundExceeded)?;
                     emit(i * N + j, q.centered_quotient(i128::from(error) - x)?.0);
                     j += 1;
@@ -284,7 +289,7 @@ impl<'a> Fixture<'a> {
         }
         let job = self.c0_job(owner);
         for (j, s) in secret.iter_mut().enumerate() {
-            *s = small(&job, Purpose::Secret, j)?;
+            *s = small(&job, Purpose::Secret, j, draw)?;
         }
         let ring = self.profile.transport();
         let (b, a) = key.split_at_mut(2 * N);
