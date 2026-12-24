@@ -90,6 +90,12 @@ fn authorized_product_and_late_replacement() {
         session: Session::new(profile, seeded::request(), &roster).unwrap(),
         ..seeded::publication()
     };
+    // Both durable indexes must survive a restart and an upgrade. Independent
+    // Keccak over the key tag, statement, profile, request, roster and envelope.
+    assert_eq!(
+        publication.key_id(),
+        seeded::digest("619a830df8a9686db479acb68d63cd185452a685a931546d1b2cf70afb9d6ef3")
+    );
     let ring = profile.threshold();
     let (n, w) = (fixtures::degrees().last().unwrap(), Setup::WORDS);
     let h = Commitments::default();
@@ -151,20 +157,34 @@ fn authorized_product_and_late_replacement() {
     let run = plan
         .inspect(&h, &key, &mut records, &mut work, &mut buffer, read)
         .unwrap();
-    let admission = run
-        .admit(|i| {
+    let admit = |run: &Run<'_>, image| {
+        run.admit(|i| {
             Ok(ProofInput {
                 publication,
                 index: i,
                 occurrence: rules[i],
-                image: program.image,
+                image,
                 parameters: program.parameters,
                 verifiers: program.verifiers,
                 signals: signals[i],
                 constrained: signals[i].k1,
             })
         })
+        .unwrap()
+    };
+    let admission = admit(&run, program.image);
+    // A different image can compute the same bytes from the same inputs.
+    // Its run and its admission must each fail independently below.
+    let other = Program {
+        image: [8; 32],
+        ..program
+    };
+    let other_plan = other.validate().unwrap();
+    let mut other_records = [Ciphertext::default(); 2];
+    let other_run = other_plan
+        .inspect(&h, &key, &mut other_records, &mut work, &mut buffer, read)
         .unwrap();
+    let other_admission = admit(&other_run, other.image);
     let mut scratch = vec![0; eval.scratch_words(&plan).unwrap()];
     let result = eval
         .evaluate(&run, &mut scratch, &mut buffer, read)
@@ -177,6 +197,40 @@ fn authorized_product_and_late_replacement() {
         position: 0,
         receipt: [7; 32],
     };
+    // Hold the verifier reply equal to the expected record. Otherwise a
+    // mismatch there could mask a missing local publication or run check.
+    for (execution, admitted, expected) in [
+        (&other_run, &admission, release),
+        (&run, &other_admission, release),
+        (
+            &run,
+            &admission,
+            Release {
+                publication: seeded::publication(),
+                ..release
+            },
+        ),
+        (
+            &run,
+            &admission,
+            Release {
+                position: 1,
+                ..release
+            },
+        ),
+    ] {
+        assert_eq!(
+            execution.with_authorized::<()>(
+                admitted,
+                expected,
+                &buffer,
+                &mut work,
+                || Ok(expected),
+                |_| panic!()
+            ),
+            Err(Error::InvalidContext)
+        );
+    }
     // A verified receipt for some other root is not the application verdict.
     // Even another canonical same-key input fails before a reservation.
     for claimed in [
@@ -437,6 +491,15 @@ fn authorized_product_and_late_replacement() {
                     panic!()
                 };
                 assert_eq!(sent, bytes);
+                // Correct reservation and seal, incomplete persisted payload.
+                assert!(matches!(
+                    auth.reserve(record, eligible, &pair, |_| Ok(History::Published(
+                        published,
+                        saved,
+                        &bytes[..bytes.len() - 1]
+                    ))),
+                    Err(Error::InvalidShare)
+                ));
                 let stale = Reservation {
                     version: 0,
                     ..published
@@ -459,6 +522,13 @@ fn authorized_product_and_late_replacement() {
                 })
                 .collect();
             let verify = |i: usize| Ok(statements[i]);
+            // A receiver can check one candidate before the other members
+            // have responded. Expulsion must still take effect at selection.
+            auth.check_share(eligible, &statements[0], &shares[0])?;
+            assert_eq!(
+                auth.check_share(&chosen[1..], &statements[0], &shares[0]),
+                Err(Error::InvalidMembers)
+            );
             for error in [
                 || Error::InvalidProof,
                 || Error::VerifierFailure,
@@ -492,23 +562,33 @@ fn authorized_product_and_late_replacement() {
                 Error::InvalidMembers
             );
             shares[1].id = chosen[1];
+            // Party 4 is eligible and keeps IDs sorted, but the verified
+            // record and full share belong to party 5.
+            shares[0].id = 4;
+            assert_eq!(reject(eligible, &statements, &shares), Error::InvalidShare);
+            shares[0].id = chosen[0];
             let mut wrong = statements.clone();
             wrong[0].reservation.c4.anchors[0].1[1] ^= 1;
             assert_eq!(reject(eligible, &wrong, &shares), Error::InvalidShare);
-            // Even verified C6 public inputs must open this exact prefix.
-            wrong.clone_from(&statements);
-            wrong[0].commitment[0] ^= 1;
-            assert_eq!(
-                auth.combine::<()>(
-                    eligible,
-                    &wrong,
-                    &shares,
-                    &mut scratch,
-                    |i| Ok(wrong[i]),
-                    |_| panic!()
-                ),
-                Err(Error::InvalidShare)
-            );
+            // The verifier and supplied claim agree. Check the receipt and
+            // the actual prefix separately from agreement on the statement.
+            let mut receipt = statements.clone();
+            receipt[0].reservation.receipt[0] ^= 1;
+            let mut prefix = statements.clone();
+            prefix[0].commitment[0] ^= 1;
+            for claims in [receipt, prefix] {
+                assert_eq!(
+                    auth.combine::<()>(
+                        eligible,
+                        &claims,
+                        &shares,
+                        &mut scratch,
+                        |i| Ok(claims[i]),
+                        |_| panic!()
+                    ),
+                    Err(Error::InvalidShare)
+                );
+            }
             auth.combine(
                 eligible,
                 &statements,
@@ -527,9 +607,15 @@ fn authorized_product_and_late_replacement() {
                     Ok(())
                 },
             )?;
-            // The C6 prefix does not cover the last coefficient. Full-share
-            // transport must additionally check the signed exact-byte digest.
-            values[0][w - 1] ^= 1;
+            // Add 1 to the last coefficient of every point in every limb.
+            // Interpolation adds 1 to the phase, far below the next rounding
+            // boundary. Neither the C6 prefix nor a decoded zero tail can
+            // detect this. The signed full-share digest must reject it.
+            for row in &mut values {
+                for (limb, q) in row.chunks_exact_mut(n).zip(ring.moduli()) {
+                    limb[n - 1] = (limb[n - 1] + 1) % q.value();
+                }
+            }
             let shares: Vec<_> = chosen
                 .iter()
                 .zip(&values)
@@ -538,7 +624,11 @@ fn authorized_product_and_late_replacement() {
                     values: ring.import_coeffs(v).unwrap(),
                 })
                 .collect();
-            assert!(
+            assert_eq!(
+                auth.check_share(eligible, &statements[0], &shares[0]),
+                Err(Error::InvalidShare)
+            );
+            assert_eq!(
                 auth.combine::<()>(
                     eligible,
                     &statements,
@@ -546,8 +636,8 @@ fn authorized_product_and_late_replacement() {
                     &mut scratch,
                     verify,
                     |_| panic!()
-                )
-                .is_err()
+                ),
+                Err(Error::InvalidShare)
             );
             assert!(scratch.iter().all(|&x| x == 0));
             // A signed full share can still encode a nonzero omitted tail.

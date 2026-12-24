@@ -238,6 +238,10 @@ fn share_digest(words: &[u64]) -> Hash {
     h.finalize().into()
 }
 
+fn matches_digest(member: &Member, words: &[u64]) -> bool {
+    share_digest(words) == member.anchor
+}
+
 impl Permit<'_> {
     pub fn scratch_words(&self) -> usize {
         self.plan.scratch_words()
@@ -343,6 +347,45 @@ impl Authorized<'_> {
         }
     }
 
+    fn check_prefix(
+        &self,
+        eligible: &[u8],
+        claim: &C6,
+        share: &Share<'_>,
+    ) -> Result<Member, Error> {
+        let c4 = claim.reservation.c4;
+        let ring = self.release.publication.session.profile.threshold();
+        if self.binding(c4, eligible)? != claim.reservation
+            || share.id != c4.slot.member
+            || share.values.ring() != ring
+        {
+            return Err(Error::InvalidShare);
+        }
+        let rows = share
+            .values
+            .residues()
+            .chunks_exact(N)
+            .map(|row| &row[..Profile::WIDTH]);
+        if self.hashes.decryption_share(ring, Profile::WIDTH, rows)? != claim.commitment {
+            return Err(Error::InvalidShare);
+        }
+        Ok(Member {
+            id: share.id,
+            anchor: claim.digest,
+        })
+    }
+
+    /// Check one incoming full share against its independently authenticated
+    /// C6 record. The caller verifies the signature and proofs. This does not
+    /// select the member: [`Self::combine`] rechecks current eligibility.
+    pub fn check_share(&self, eligible: &[u8], claim: &C6, share: &Share<'_>) -> Result<(), Error> {
+        let member = self.check_prefix(eligible, claim, share)?;
+        if !matches_digest(&member, share.values.residues()) {
+            return Err(Error::InvalidShare);
+        }
+        Ok(())
+    }
+
     pub fn combine_words(&self) -> usize {
         W + N + decode_words(self.release.publication.session.profile.threshold()).unwrap()
     }
@@ -378,26 +421,10 @@ impl Authorized<'_> {
                 anchor: [0; 32],
             });
             for (i, (claim, share)) in claims.iter().zip(shares).enumerate() {
-                let c4 = claim.reservation.c4;
-                if self.binding(c4, eligible)? != claim.reservation
-                    || share.id != c4.slot.member
-                    || share.values.ring() != ring
-                    || verify(i)? != *claim
-                {
+                members[i] = self.check_prefix(eligible, claim, share)?;
+                if verify(i)? != *claim {
                     return Err(Error::InvalidShare);
                 }
-                let rows = share
-                    .values
-                    .residues()
-                    .chunks_exact(N)
-                    .map(|row| &row[..Profile::WIDTH]);
-                if self.hashes.decryption_share(ring, Profile::WIDTH, rows)? != claim.commitment {
-                    return Err(Error::InvalidShare);
-                }
-                members[i] = Member {
-                    id: share.id,
-                    anchor: claim.digest,
-                };
                 ids[i] = share.id + 1;
             }
             let mut weights = [0; L * MAX_QUORUM];
@@ -408,9 +435,7 @@ impl Authorized<'_> {
             )?;
             let (phase, rest) = work.split_at_mut(W);
             let (message, work) = rest.split_at_mut(N);
-            selected.recover(shares, phase, |member, words| {
-                share_digest(words) == member.anchor
-            })?;
+            selected.recover(shares, phase, matches_digest)?;
             decode(
                 &ring.import_coeffs(phase)?,
                 &Modulus::new(Profile::PLAINTEXT).unwrap(),
