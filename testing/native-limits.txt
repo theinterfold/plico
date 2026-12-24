@@ -1,0 +1,6 @@
+v1-setup.requests 276
+v1-setup.bytes 11868
+small-square.requests 0
+small-square.scratch-bytes 3145776
+small-decode.requests 0
+small-decode.scratch-bytes 786704

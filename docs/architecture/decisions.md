@@ -36,6 +36,7 @@ authenticated records, proof adapters and persistence.
 | D28 | [Freeze public deals](#d28-reproducible-public-deals). | Both keys, both distributions and recovery must refer to the same contributors. |
 | D29 | [Reserve before restore](#d29-reserve-before-restore). | An unfinished attempt can recover the same partial. A completed one can only retransmit. |
 | D30 | [Reuse the four tensor inputs](#d30-reuse-the-four-tensor-inputs). | The fourth buffer can hold the remainder once the three products are written. |
+| D31 | [Check native allocation counts](#d31-native-resource-limits). | Detect hidden heap work separately from caller-provided scratch. |
 
 ### D9: one reciprocal per modulus
 
@@ -303,5 +304,20 @@ residue. Reduce after at most eight terms. This keeps the same table
 size and avoids a second modular product per digit per coefficient.
 Splitting weights and digits at the same index gives the inner loop one
 length to check and avoids advancing two independent chunk iterators.
+
+### D31: native resource limits
+
+The [release test](../../crates/bfv/tests/arithmetic.rs) measures V1
+commitment setup, a Small square and decoding on one thread. Use the
+pinned Rust toolchain, all features and default release flags on 64-bit
+Linux or macOS. Count allocation requests inside each operation and size
+caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
+
+[allocation-counter 0.8.1](https://github.com/fornwall/allocation-counter/tree/97fedeb4fcc7d307461f2b643d6dcf29bc3a5a9e)
+is a test dependency (MIT or Apache-2.0) with no dependencies of its own.
+Its system allocator wrapper counts only the current thread, isolating
+concurrent tests. Review its unsafe forwarding and thread-local state on upgrades.
+Update [limits](../../testing/native-limits.txt) with each improvement.
+CI rejects stale values and [increases against the base](../../testing/native-limits.py).
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

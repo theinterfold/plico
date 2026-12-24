@@ -308,6 +308,72 @@ fn level_zero_product_rounds_at_the_exact_half_step() {
     }
 }
 
+#[cfg(all(
+    feature = "v1",
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+#[cfg_attr(debug_assertions, ignore = "native release allocation counts")]
+fn native_resource_limits() {
+    use allocation_counter::measure;
+    use plico_bfv::v1::{Commitments, Profile};
+    use std::hint::black_box;
+
+    // Measure the one-time load of the permutation constants separately.
+    let setup = measure(|| {
+        black_box(Commitments::default());
+    });
+    let ring = Profile::Small.threshold();
+    let n = ring.degree();
+    let qs: Vec<_> = ring.moduli().iter().map(|m| m.value()).collect();
+    let mut basis = Basis::new(n, &qs);
+    let mut aux = Basis::new(n, &primes(n, 60, 6));
+    let (q, p) = (basis.transform(), aux.transform());
+    let t = m(65537);
+    let mut table = vec![0; CiphertextProduct::table_words(&q, &p).unwrap()];
+    let op = CiphertextProduct::new(&q, &p, &t, &mut table).unwrap();
+    let mut work = vec![91; op.scratch_words()];
+    let mut out = vec![92; 3 * ring.residue_count()];
+    // #25 square: four separate arrays of M=(Q−1)/2. Include the four
+    // imports and clearing. Check the full tensor outside the counter.
+    let input: Vec<_> = qs
+        .iter()
+        .flat_map(|q| core::iter::repeat_n(q / 2, n))
+        .collect();
+    let inputs = [input.clone(), input.clone(), input.clone(), input];
+    let square = measure(|| {
+        let [a, b, c, d] = inputs.each_ref().map(|v| ring.import_coeffs(v).unwrap());
+        op.multiply([&a, &b], [&c, &d], &mut out, &mut work)
+            .unwrap();
+    });
+    check_dense(&qs, n, t.value(), 1, &out);
+    assert!(work.iter().all(|&x| x == 0));
+
+    // tM/Q = 32768.5 − t/(2Q). Rounding up changes every output.
+    // Include construction of the single-target projection.
+    let mut scratch = vec![93; decode_words(ring).unwrap()];
+    let decoded = measure(|| {
+        let phase = ring.import_coeffs(&inputs[0]).unwrap();
+        decode(&phase, &t, &mut out[..n], &mut scratch).unwrap();
+    });
+    assert!(out[..n].iter().all(|&x| x == 32768));
+    assert!(scratch.iter().all(|&x| x == 0));
+    let observed = format!(
+        "v1-setup.requests {}\nv1-setup.bytes {}\n\
+         small-square.requests {}\nsmall-square.scratch-bytes {}\n\
+         small-decode.requests {}\nsmall-decode.scratch-bytes {}\n",
+        setup.count_total,
+        setup.bytes_total,
+        square.count_total,
+        work.len() * 8,
+        decoded.count_total,
+        scratch.len() * 8,
+    );
+    let limits = include_str!("../../../testing/native-limits.txt");
+    assert!(observed == limits, "observed:\n{observed}limits:\n{limits}");
+}
+
 #[test]
 #[ignore = "wide products and every rounding boundary"]
 fn full_degree_products_and_midpoints() {

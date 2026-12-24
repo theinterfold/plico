@@ -28,5 +28,8 @@ default-features = false
 features = ["bn254"]
 optional = true
 
+[target.'cfg(all(target_pointer_width = "64", any(target_os = "linux", target_os = "macos")))'.dev-dependencies]
+allocation-counter = "=0.8.1"
+
 [lints]
 workspace = true
