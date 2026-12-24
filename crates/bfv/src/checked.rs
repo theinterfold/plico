@@ -30,13 +30,14 @@ pub struct CheckedOutput<'a> {
 }
 
 /// A checked aggregate key and one exclusively borrowed noise slot. Dropping
-/// this owner clears the noise even if no reservation was made.
+/// this owner clears unreserved noise. The caller clears the aggregate key.
 ///
 /// ```compile_fail,E0382
-/// use plico_bfv::v1::CheckedAggregates;
-/// fn reuse(shares: CheckedAggregates<'_>) {
-///     drop(shares);
-///     drop(shares);
+/// use plico_bfv::{decryption::Decryption, v1::{CheckedAggregates, CheckedOutput}};
+/// fn reuse(d: &Decryption<'_>, shares: CheckedAggregates<'_>,
+///          ct: &CheckedOutput<'_>, work: &mut [u64]) {
+///     let _ = d.open_checked(shares, ct, work, |_, _| false, |_| Ok(()));
+///     let _ = d.open_checked(shares, ct, work, |_, _| false, |_| Ok(()));
 /// }
 /// ```
 pub struct CheckedAggregates<'a> {
@@ -102,7 +103,7 @@ impl Decryption<'_> {
     /// Scratch is admitted only after reservation, as in [`Self::open`].
     pub fn open_checked<R>(
         &self,
-        shares: CheckedAggregates<'_>,
+        mut shares: CheckedAggregates<'_>,
         output: &CheckedOutput<'_>,
         scratch: &mut [u64],
         reserve: impl FnOnce(Slot, Output) -> bool,
@@ -120,11 +121,11 @@ impl Decryption<'_> {
         if scratch.len() < self.scratch_words() {
             return Err(PolyError::WrongLength.into());
         }
-        let owner = Opening::reserve(
+        let owner = Opening::reserve_from(
             self.committee,
             shares.slot,
             record.target,
-            shares.noise,
+            &mut shares.noise,
             |slot, _, _| reserve(slot, record),
         )?;
         // No input can be replaced between the checks and this scoped borrow.

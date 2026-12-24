@@ -255,12 +255,18 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
     let dec = Decryption::new(group, &aux, 3).unwrap();
     let mut work = vec![99; dec.scratch_words()];
     let h = v1::Commitments::default();
-    let a = [1; 16];
-    let b = [0; 16];
-    let [key, zero] = [&a, &b].map(|v| ring.import_coeffs(v).unwrap());
-    let ct = [&key, &zero];
-    let anchor = h.aggregate(&key).unwrap();
-    let anchors = [(Sharing::Key, anchor), (Sharing::Noise(SLOT.index), anchor)];
+    // Constant polynomial 2 in each limb. Distinct inputs expose any
+    // substitution between the key, noise and ciphertext components.
+    let mut twice = [0; 16];
+    twice[0] = 2;
+    twice[8] = 2;
+    let [key, e, c0, c1] =
+        [&[3; 16], &[1; 16], &[2; 16], &twice].map(|v| ring.import_coeffs(v).unwrap());
+    let ct = [&c0, &c1];
+    let anchors = [
+        (Sharing::Key, h.aggregate(&key).unwrap()),
+        (Sharing::Noise(SLOT.index), h.aggregate(&e).unwrap()),
+    ];
     let record = Output {
         key: SLOT.key,
         target: [4; 32],
@@ -271,13 +277,12 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
     // The test adapter recognizes exactly one wire encoding. A byte
     // substitution and a changed mathematical commitment fail separately.
     let digest = |words: [&[u64]; 2]| {
-        if words == [&a[..], &b[..]] {
+        if words == [c0.residues(), c1.residues()] {
             Ok(record.digest)
         } else {
             Err(Error::InvalidShare)
         }
     };
-    let mut noise = a;
     for fault in 0..5 {
         let mut supplied = record;
         let mut input = ct;
@@ -291,37 +296,44 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
         assert!(h.check_output(supplied, input, digest).is_err());
     }
     // Equal key and noise commitments must still be matched by role.
-    for fault in 0..5 {
+    let mut noise = [0; 16];
+    for fault in 0..6 {
         let mut frozen = anchors;
-        noise.copy_from_slice(&a);
+        noise.fill(1);
         let mut slot = SLOT;
+        let mut supplied = &key;
         match fault {
-            0 => frozen.swap(0, 1),
+            0 => {
+                noise.fill(3);
+                frozen[1].1 = frozen[0].1;
+                frozen.swap(0, 1);
+            }
             1 => slot.index += 1,
             2 => noise[15] = 2,
             3 => noise[15] = 97,
+            4 => supplied = &c0,
             _ => frozen[0].1[1] ^= 1,
         }
         assert!(
-            h.check_aggregates(slot, &key, &mut noise, |s, v| s == SLOT && v == frozen)
+            h.check_aggregates(slot, supplied, &mut noise, |s, v| s == SLOT && v == frozen)
                 .is_err()
         );
-        assert_eq!(noise, b);
+        assert_eq!(noise, [0; 16]);
     }
     let verify = |s, v| s == SLOT && v == anchors;
     // Neither a changed ordered basis nor short storage may burn a slot.
     let reversed = [97, 17].map(modulus);
     let other = Ring::new(8, &reversed).unwrap();
-    let foreign = other.import_coeffs(&a).unwrap();
+    let foreign = other.import_coeffs(key.residues()).unwrap();
     assert!(
-        h.check_output(record, [&foreign, &zero], |_| panic!())
+        h.check_output(record, [&foreign, &c1], |_| panic!())
             .is_err()
     );
     let output = h.check_output(record, ct, digest).unwrap();
     // Both components and their commitment can be valid in another ring.
     // Deferring the ring check until `open` would spend the reservation.
-    let foreign_zero = other.import_coeffs(&b).unwrap();
-    let foreign_ct = [&foreign, &foreign_zero];
+    let [a, b] = ct.map(|x| other.import_coeffs(x.residues()).unwrap());
+    let foreign_ct = [&a, &b];
     let foreign_record = Output {
         commitment: h.ciphertext(v1::Basis::Threshold, foreign_ct).unwrap(),
         ..record
@@ -332,7 +344,7 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
         (&key, &foreign_output, 0),
         (&key, &output, 1),
     ] {
-        noise.copy_from_slice(&a);
+        noise.fill(1);
         let shares = h
             .check_aggregates(SLOT, k, &mut noise, |_, _| true)
             .unwrap();
@@ -351,12 +363,12 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
                 Error::Arithmetic(PolyError::WrongLength)
             })
         );
-        assert_eq!(noise, b);
+        assert_eq!(noise, [0; 16]);
         assert!(work.iter().all(|&x| x == 99));
     }
     let mut held = None;
     for fault in 0..6 {
-        noise.copy_from_slice(&a);
+        noise.fill(1);
         let shares = h.check_aggregates(SLOT, &key, &mut noise, verify).unwrap();
         let mut supplied = record;
         match fault {
@@ -383,14 +395,11 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
             },
             |w| {
                 delivered = true;
-                // c₀ + 0·key + noise = 2. A previous prefix must never be reused.
-                assert_eq!(w.share().residues(), [2; 16]);
-                assert!(w.quotients().all(|r| r == 0));
+                // 2 + 2·3 + 1 = 9 centers to −8 mod 17 and 9 mod 97.
+                assert_eq!(w.share().residues(), [9; 16]);
+                assert!(w.quotients().eq([-1; 8].into_iter().chain([0; 8])));
                 let prefix = h.decryption_share(ring, 3, w.prefix())?;
-                assert_eq!(
-                    prefix,
-                    h.decryption_share(ring, 3, [[2; 3]; 2].each_ref().map(|x| &x[..]))?
-                );
+                assert_eq!(prefix, h.decryption_share(ring, 3, [&[9; 3][..]; 2])?);
                 if fault == 3 {
                     Err(Error::Unavailable)
                 } else {
@@ -398,7 +407,7 @@ fn checked_inputs_bind_bytes_roles_and_one_reservation() {
                 }
             },
         );
-        assert_eq!(noise, b);
+        assert_eq!(noise, [0; 16]);
         assert_eq!(admitted, fault >= 2);
         assert_eq!(delivered, fault == 3 || fault == 5);
         if delivered {
@@ -447,6 +456,39 @@ fn v1_opening_checks_records_and_clears_on_cancelled_hash() {
     // Equal key and noise values have equal digests. The application must
     // match the role and reserved slot even when all digest bytes match.
     let records = [(Sharing::Key, digest), (Sharing::Noise(SLOT.index), digest)];
+    // Cancellation on either side of the handoff must clear the noise.
+    // Only the delivery side has admitted the scratch.
+    let record = v1::Output {
+        key: SLOT.key,
+        target,
+        digest: [3; 32],
+        commitment: target,
+        width: 3,
+    };
+    let output = v1.check_output(record, ct, |_| Ok(record.digest)).unwrap();
+    for cancel_at_reserve in [true, false] {
+        let mut noise = [1; 16];
+        work.fill(99);
+        let shares = v1
+            .check_aggregates(SLOT, &key, &mut noise, |_, a| a == records)
+            .unwrap();
+        let cancelled = catch_unwind(AssertUnwindSafe(|| {
+            dec.open_checked::<()>(
+                shares,
+                &output,
+                &mut work,
+                |_, _| {
+                    assert!(!cancel_at_reserve, "cancel reservation");
+                    true
+                },
+                |_| panic!("cancel delivery"),
+            )
+        }));
+        assert!(cancelled.is_err());
+        assert_eq!(noise, [0; 16]);
+        let expected = if cancel_at_reserve { 99 } else { 0 };
+        assert!(work.iter().all(|&x| x == expected));
+    }
     for fault in 0..6 {
         let mut supplied = records;
         let mut expected = target;
