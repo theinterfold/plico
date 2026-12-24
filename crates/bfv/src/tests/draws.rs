@@ -59,6 +59,7 @@ fn frozen_deal_uses_one_source_for_every_draw() {
     let view = f.freeze(&recipients).unwrap();
     let missing = [recipients[0], None, recipients[2]];
     let gap = f.freeze(&missing).unwrap();
+    assert_eq!(gap.route(2, 2), Ok(Route::Local));
     let pinned = view.id();
     let mut links = vec![Link::default(); view.links()];
     let mut factors = vec![0; 3 * N];
