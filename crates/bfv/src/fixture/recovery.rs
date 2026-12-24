@@ -214,7 +214,7 @@ impl<'a> Candidate<'a> {
             let (ct, work) = work.split_at_mut(4 * N);
             let (message, work) = work.split_at_mut(N);
             for (j, &x) in secret.iter().enumerate() {
-                if x != small(&job, Purpose::Secret, j)? {
+                if x != small(&job, Purpose::Secret, j, super::draw)? {
                     return Err(Error::InvalidShare);
                 }
                 for (i, q) in transport.moduli().iter().enumerate() {

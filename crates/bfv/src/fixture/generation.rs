@@ -14,6 +14,10 @@ use plico_math::rns::PolyError;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
+#[cfg(test)]
+#[path = "draws.rs"]
+mod tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Component {
     D0,
@@ -223,6 +227,21 @@ impl View<'_> {
         dealer: u8,
         work: DealerWork<'_>,
         links: &'b mut [Link],
+        emit: impl FnMut(Event<'_>) -> Result<(), Error>,
+    ) -> Result<Contribution<'b>, Error> {
+        self.deal(pinned, dealer, work, links, |_, _| Ok(draw), emit)
+    }
+
+    // Keep acquisition private. Only the public fixture source is available
+    // outside tests. A live ceremony would need an approved setup, exclusive
+    // durable ownership and replay of the saved contribution without drawing.
+    fn deal<'b, D: FnMut(&[u8; 64], &mut [u64]) -> bool>(
+        &self,
+        pinned: Hash,
+        dealer: u8,
+        work: DealerWork<'_>,
+        links: &'b mut [Link],
+        acquire: impl FnOnce(Hash, u8) -> Result<D, Error>,
         mut emit: impl FnMut(Event<'_>) -> Result<(), Error>,
     ) -> Result<Contribution<'b>, Error> {
         self.check(pinned)?;
@@ -236,11 +255,12 @@ impl View<'_> {
             return Err(PolyError::WrongLength.into());
         }
         let job = hash(&[&f.context, b"deal", &[dealer]]);
+        let mut source = acquire(self.id, dealer)?;
         let (s, rest) = work.factors.split_at_mut(N);
         let (r, u) = rest.split_at_mut(N);
         for j in 0..N {
-            s[j] = small(&job, Purpose::Secret, j)?;
-            r[j] = small(&job, Purpose::Ephemeral, j)?;
+            s[j] = small(&job, Purpose::Secret, j, &mut source)?;
+            r[j] = small(&job, Purpose::Ephemeral, j, &mut source)?;
         }
         let mut manifest = Sha256::new();
         manifest.update(self.id);
@@ -269,7 +289,12 @@ impl View<'_> {
                 };
                 let public = f.setup.row(setup, index, constant)?;
                 for (j, e) in e0.iter_mut().enumerate() {
-                    *e = small(&job, Purpose::Error(at as u32, Profile::ERROR), j)? as i8;
+                    *e = small(
+                        &job,
+                        Purpose::Error(at as u32, Profile::ERROR),
+                        j,
+                        &mut source,
+                    )? as i8;
                 }
                 let factor = if component == Component::D2 { &*r } else { &*s };
                 f.threshold.with_factor(factor, right, |factor| {
@@ -324,7 +349,7 @@ impl View<'_> {
                         &job,
                         Purpose::Smudging(0, f.profile.smudging()),
                         j as u32,
-                        draw,
+                        &mut source,
                     )?;
                     for (i, q) in ring.moduli().iter().enumerate() {
                         constant[i * N + j] = lift.residue(q);
@@ -339,7 +364,8 @@ impl View<'_> {
             manifest.update(roots[lane]);
             let poly = ring.import_coeffs(constant)?;
             for (i, limb) in matrix.chunks_exact_mut(parties * N).enumerate() {
-                f.committee.deal_limb(&poly, i, &job, kind, limb, draw)?;
+                f.committee
+                    .deal_limb(&poly, i, &job, kind, limb, &mut source)?;
             }
             for recipient in 0..parties {
                 let route = self.route(dealer, recipient as u8)?;
@@ -371,11 +397,19 @@ impl View<'_> {
                                     &key.record.commitment,
                                 ]);
                                 for j in 0..N {
-                                    u[j] = small(&stream, Purpose::Ephemeral, j)?;
-                                    e0[j] =
-                                        small(&stream, Purpose::Error(0, Profile::ERROR), j)? as i8;
-                                    e1[j] =
-                                        small(&stream, Purpose::Error(1, Profile::ERROR), j)? as i8;
+                                    u[j] = small(&stream, Purpose::Ephemeral, j, &mut source)?;
+                                    e0[j] = small(
+                                        &stream,
+                                        Purpose::Error(0, Profile::ERROR),
+                                        j,
+                                        &mut source,
+                                    )? as i8;
+                                    e1[j] = small(
+                                        &stream,
+                                        Purpose::Error(1, Profile::ERROR),
+                                        j,
+                                        &mut source,
+                                    )? as i8;
                                 }
                                 let row = Row {
                                     id,
