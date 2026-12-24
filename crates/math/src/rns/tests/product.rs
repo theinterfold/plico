@@ -28,11 +28,17 @@ fn centered_product_uses_each_operands_declared_limb() {
         assert_eq!(work, [0; 33]);
     }
     let other = t.ring().import_coeffs(a.residues()).unwrap();
-    for (b, i, len) in [(&other, 0, 32), (&a, 2, 32), (&a, 1, 31)] {
-        assert!(
-            product
-                .multiply_centered(&a, b, i, &mut work[..len], |_| panic!())
-                .is_err()
+    // Both rings have the same shape. A wrong left or right modulus
+    // changes the centered lift even when the words themselves are valid.
+    for (left, right, i, len, error) in [
+        (&other, &a, 0, 32, PolyError::RingMismatch),
+        (&a, &other, 0, 32, PolyError::RingMismatch),
+        (&a, &a, 2, 32, PolyError::InvalidBasis),
+        (&a, &a, 1, 31, PolyError::WrongLength),
+    ] {
+        assert_eq!(
+            product.multiply_centered(left, right, i, &mut work[..len], |_| panic!()),
+            Err(error)
         );
     }
 }
