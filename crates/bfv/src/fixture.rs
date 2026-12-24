@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+
+//! Deterministic **public** replay of the V1 deal. Every draw, including
+//! every secret, is derivable from public identifiers. Never use these
+//! values for a real deployment. No import of a dealer summand or entropy.
+
+mod generation;
+mod recovery;
+use super::{
+    Commitments, Profile, Request, Setup,
+    profile::{L, N},
+};
+use crate::{
+    Error,
+    encryption::Transport,
+    sampling::{Purpose, sample},
+    sharing::Committee,
+};
+pub use generation::{Component, Contribution, DealerWork, Event, KeyRow, Link};
+use plico_math::rns::{BoundedProduct, NegacyclicNtt, Ntt, PolyError, with_temporary_residues};
+pub use recovery::{Accepted, Candidate, Recipient, Recovered, RecoveredRow};
+use sha2::{Digest, Sha256};
+
+type Hash = [u8; 32];
+const W: usize = Setup::WORDS;
+const COORDS: [u8; 19] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+];
+
+fn hash(parts: &[&[u8]]) -> Hash {
+    let mut h = Sha256::new();
+    for part in parts {
+        h.update(part)
+    }
+    h.finalize().into()
+}
+
+// Each draw includes its own purpose, coefficient, limb, power and retry.
+// The job also names the ceremony and original party. All inputs are public.
+fn draw(id: &[u8; 64], out: &mut [u64]) -> bool {
+    for (i, block) in out.chunks_mut(4).enumerate() {
+        let bytes = hash(&[id, &[i as u8]]);
+        for (x, b) in block.iter_mut().zip(bytes.chunks_exact(8)) {
+            *x = u64::from_le_bytes(b.try_into().unwrap());
+        }
+    }
+    true
+}
+
+fn small(job: &Hash, purpose: Purpose<1>, index: usize) -> Result<i64, Error> {
+    let b = match purpose {
+        Purpose::Secret | Purpose::Ephemeral => 1,
+        Purpose::Error(_, b) => i64::from(b),
+        _ => return Err(Error::InvalidContext),
+    };
+    Ok(sample(job, purpose, index as u32, draw)?.offset()[0] as i64 - b)
+}
+
+/// The application authenticates all three fields before restoring a key.
+#[derive(Clone, Copy)]
+pub struct C0Record {
+    pub context: Hash,
+    pub owner: u8,
+    pub commitment: Hash,
+}
+
+/// Seeded V1 transport key. Only the canonical level-zero writer form is supported.
+#[derive(Clone, Copy)]
+pub struct C0<'a> {
+    record: C0Record,
+    seed: Hash,
+    key: [&'a [i64]; 2],
+}
+
+const HEADER: &[u8] = b"\x0a\xb0\xe0\x0d\x0a\x8a\xe0\x0d\x08\x02\x10\x80\x80\x01\x1a\x80\xe0\x0d";
+const END: usize = HEADER.len() + 2 * N * 55 / 8;
+
+impl C0<'_> {
+    pub const BYTES: usize = END + 34;
+    pub fn record(self) -> C0Record {
+        self.record
+    }
+    pub fn write(&self, out: &mut [u8]) -> Result<(), Error> {
+        if out.len() != Self::BYTES {
+            return Err(PolyError::WrongLength.into());
+        }
+        out[..HEADER.len()].copy_from_slice(HEADER);
+        let ring = Profile::Minimum.transport();
+        let values = self.key[0]
+            .chunks_exact(N)
+            .zip(ring.moduli())
+            .flat_map(|(row, q)| {
+                row.iter()
+                    .map(move |&x| (x + i64::from(x < 0) * q.value() as i64) as u64)
+            });
+        super::key::pack::<55>(values, &mut out[HEADER.len()..END]);
+        out[END..END + 2].copy_from_slice(&[18, 32]);
+        out[END + 2..].copy_from_slice(&self.seed);
+        Ok(())
+    }
+}
+
+/// Both centered components and the C0 commitment. The caller retains
+/// and clears the generated transport secret and any copies.
+pub struct C0Evidence<'a> {
+    pub owner: u8,
+    pub secret: &'a [i64],
+    pub key: [&'a [i64]; 2],
+    pub commitment: Hash,
+}
+
+pub struct Fixture<'a> {
+    hashes: &'a Commitments,
+    setup: &'a Setup<'a>,
+    profile: Profile,
+    request: Request,
+    context: Hash,
+    committee: Committee<'a>,
+    tx: Transport<'a>,
+    threshold: BoundedProduct<'a>,
+    transport: BoundedProduct<'a>,
+    scratch: usize,
+}
+
+impl<'a> Fixture<'a> {
+    pub fn new(
+        hashes: &'a Commitments,
+        setup: &'a Setup<'a>,
+        profile: Profile,
+        request: Request,
+        dkg: Ntt<'a>,
+        aux: Ntt<'a>,
+    ) -> Result<Self, Error> {
+        if dkg.ring() != profile.transport() {
+            return Err(Error::InvalidContext);
+        }
+        let (parties, h, t) = profile.sizes();
+        let ring = profile.threshold();
+        let committee = Committee::new(ring, &COORDS[..parties], h, t)?;
+        let tx = Transport::new(committee, dkg, &ring.moduli()[0], aux, Profile::ERROR)?;
+        let threshold = BoundedProduct::new(ring, aux, ring.moduli()[0].value() / 2, 1)?;
+        let transport =
+            BoundedProduct::new(dkg.ring(), aux, dkg.ring().moduli()[1].value() / 2, 1)?;
+        // A distribution dominates the other phases: it needs at least
+        // 4W words plus the transport and prepared key workspaces. C4
+        // needs 2W+7N plus transport scratch. Key generation uses 3W
+        // plus two auxiliary operands, already covered by transport scratch.
+        let scratch = (parties + 1) * W + tx.scratch_words() + tx.key_words()?;
+        if scratch > isize::MAX as usize / 8 {
+            return Err(PolyError::CapacityExceeded.into());
+        }
+        let context = hash(&[
+            b"plico/public-fixture/v1",
+            Profile::STATEMENT.as_bytes(),
+            &profile.id(),
+            &Setup::CRS,
+            &Setup::URS,
+            &request.chain,
+            &request.contract,
+            &request.id,
+            &request.committee,
+            &COORDS[..parties],
+        ]);
+        Ok(Self {
+            hashes,
+            setup,
+            profile,
+            request,
+            context,
+            committee,
+            tx,
+            threshold,
+            transport,
+            scratch,
+        })
+    }
+
+    /// One distribution matrix, one threshold polynomial, one C3 key and
+    /// one encryption workspace. Reuse for C0, aggregation and recovery.
+    pub fn scratch_words(&self) -> usize {
+        self.scratch
+    }
+
+    fn c0_job(&self, owner: u8) -> Hash {
+        hash(&[&self.context, b"C0", &[owner]])
+    }
+
+    // Both creation and restored local use check the public fixture's
+    // entire b = -a·s+e. Other parties may supply any authenticated C0.
+    fn c0_coefficients(
+        &self,
+        job: &Hash,
+        secret: &[i64],
+        a: &[i64],
+        work: &mut [u64],
+        mut emit: impl FnMut(usize, i64),
+    ) -> Result<(), Error> {
+        let size = self.transport.operand_words();
+        let (factor, left) = work[..2 * size].split_at_mut(size);
+        self.transport.with_factor(secret, factor, |s| {
+            for (i, q) in self.profile.transport().moduli().iter().enumerate() {
+                let mut j = 0;
+                s.multiply(&a[i * N..][..N], left, |x| {
+                    // Same error in each limb. |x| < 2^68.
+                    let error = small(job, Purpose::Error(0, Profile::ERROR), j)
+                        .map_err(|_| PolyError::BoundExceeded)?;
+                    emit(i * N + j, q.centered_quotient(i128::from(error) - x)?.0);
+                    j += 1;
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn expand_a(&self, seed: Hash, a: &mut [i64], work: &mut [u64]) -> Result<(), Error> {
+        // The serialized seed fixes the sampler's slot order even when
+        // the caller uses different roots for the subsequent C3 products.
+        const ROOTS: [u64; 2] = [16914711519538200, 2212550988622070];
+        let (table, buf) = work[..4 * N].split_at_mut(2 * N);
+        let ntt = NegacyclicNtt::new(self.profile.transport(), &ROOTS, table)?;
+        let poly = super::setup::expand(&ntt, &ROOTS, seed, buf)?;
+        for (i, dst) in a.chunks_exact_mut(N).enumerate() {
+            for (x, y) in dst.iter_mut().zip(poly.centered_limb(i)?) {
+                *x = y;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore a public transport key under the authenticated C0 output.
+    /// Retain `4*n` signed words; discard them on error. Use `scratch_words()`.
+    pub fn read_c0<'b>(
+        &self,
+        record: C0Record,
+        bytes: &[u8],
+        key: &'b mut [i64],
+        scratch: &mut [u64],
+    ) -> Result<C0<'b>, Error> {
+        if record.context != self.context
+            || usize::from(record.owner) >= self.profile.sizes().0
+            || bytes.len() != C0::BYTES
+            || !bytes.starts_with(HEADER)
+            || bytes[END..END + 2] != [18, 32]
+            || key.len() != 4 * N
+            || scratch.len() < self.scratch
+        {
+            return Err(Error::InvalidContext);
+        }
+        let seed = bytes[END + 2..].try_into().unwrap();
+        let ring = self.profile.transport();
+        let (b, a) = key.split_at_mut(2 * N);
+        with_temporary_residues(scratch, |work| {
+            super::key::unpack::<55>(&bytes[HEADER.len()..END], &mut work[..2 * N]);
+            let public = ring.import_coeffs(&work[..2 * N])?;
+            for (i, dst) in b.chunks_exact_mut(N).enumerate() {
+                for (x, y) in dst.iter_mut().zip(public.centered_limb(i)?) {
+                    *x = y;
+                }
+            }
+            self.expand_a(seed, a, work)
+        })?;
+        let key = [&*b, &*a];
+        if self.hashes.transport_key(ring, key)? != record.commitment {
+            return Err(Error::InvalidShare);
+        }
+        Ok(C0 { record, seed, key })
+    }
+
+    /// Generate a labelled transport pair. Supply `4*n` signed words for
+    /// `(b,a)` and `n` for the secret. Discard both on failure.
+    pub fn c0<'b>(
+        &self,
+        owner: u8,
+        key: &'b mut [i64],
+        secret: &mut [i64],
+        work: &mut [u64],
+        emit: impl FnOnce(C0Evidence<'_>) -> Result<(), Error>,
+    ) -> Result<C0<'b>, Error> {
+        if usize::from(owner) >= self.profile.sizes().0
+            || key.len() != 4 * N
+            || secret.len() != N
+            || work.len() < self.scratch
+        {
+            return Err(Error::InvalidContext);
+        }
+        let job = self.c0_job(owner);
+        for (j, s) in secret.iter_mut().enumerate() {
+            *s = small(&job, Purpose::Secret, j)?;
+        }
+        let ring = self.profile.transport();
+        let (b, a) = key.split_at_mut(2 * N);
+        let seed = hash(&[&job, b"a"]);
+        with_temporary_residues(work, |work| {
+            self.expand_a(seed, a, work)?;
+            self.c0_coefficients(&job, secret, a, work, |i, x| b[i] = x)
+        })?;
+        let key = [&*b, &*a];
+        let commitment = self.hashes.transport_key(ring, key)?;
+        emit(C0Evidence {
+            owner,
+            key,
+            secret,
+            commitment,
+        })?;
+        Ok(C0 {
+            record: C0Record {
+                context: self.context,
+                owner,
+                commitment,
+            },
+            seed,
+            key,
+        })
+    }
+
+    /// Freeze all N positions before the dealer draws. A missing C0 slot is
+    /// explicit. The caller persists and authenticates `id()` before replay.
+    pub fn freeze<'b>(&'b self, recipients: &'b [Option<C0<'b>>]) -> Result<View<'b>, Error> {
+        if recipients.len() != self.profile.sizes().0 {
+            return Err(Error::InvalidMembers);
+        }
+        let mut h = Sha256::new();
+        h.update(self.context);
+        for (i, slot) in recipients.iter().enumerate() {
+            h.update([i as u8, u8::from(slot.is_some())]);
+            if let Some(key) = slot {
+                if key.record.context != self.context || usize::from(key.record.owner) != i {
+                    return Err(Error::InvalidContext);
+                }
+                h.update(key.record.commitment);
+            }
+        }
+        Ok(View {
+            fixture: self,
+            recipients,
+            id: h.finalize().into(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Route {
+    Local,
+    Remote,
+    Placeholder,
+}
+
+pub struct View<'a> {
+    fixture: &'a Fixture<'a>,
+    recipients: &'a [Option<C0<'a>>],
+    id: Hash,
+}
+
+impl View<'_> {
+    pub fn id(&self) -> Hash {
+        self.id
+    }
+    pub fn check(&self, pinned: Hash) -> Result<(), Error> {
+        if self.id == pinned {
+            Ok(())
+        } else {
+            Err(Error::InvalidContext)
+        }
+    }
+    pub fn links(&self) -> usize {
+        2 * L * self.recipients.len()
+    }
+    pub fn route(&self, dealer: u8, recipient: u8) -> Result<Route, Error> {
+        if !matches!(self.recipients.get(usize::from(dealer)), Some(Some(_))) {
+            return Err(Error::InvalidMembers);
+        }
+        let key = self
+            .recipients
+            .get(usize::from(recipient))
+            .ok_or(Error::InvalidMembers)?;
+        Ok(if dealer == recipient {
+            Route::Local
+        } else if key.is_some() {
+            Route::Remote
+        } else {
+            Route::Placeholder
+        })
+    }
+}

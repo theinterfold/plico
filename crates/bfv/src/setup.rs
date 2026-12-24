@@ -6,7 +6,7 @@ use super::{
     profile::{L, N},
 };
 use crate::Error;
-use plico_math::rns::{Coeff, NegacyclicNtt, Poly, PolyError};
+use plico_math::rns::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError};
 use rand_chacha::{
     ChaCha8Rng,
     rand_core::{RngCore, SeedableRng},
@@ -76,16 +76,26 @@ impl<'a> Setup<'a> {
         for _ in 0..=row {
             seeds.fill_bytes(&mut seed);
         }
-        let mut stream = ChaCha8Rng::from_seed(Sha256::digest(seed).into());
-        for (limb, m) in out.chunks_exact_mut(N).zip(self.transform.ring().moduli()) {
-            let q = m.value();
-            let cutoff = q.wrapping_neg() % q;
-            for x in limb {
-                *x = uniform(q, cutoff, || stream.next_u64());
-            }
-        }
-        Ok(self.transform.interpolate(&ROOTS, out)?)
+        expand(&self.transform, &ROOTS, seed, out)
     }
+}
+
+// C0 stores one seed directly. The committee rows each use one sub-seed.
+pub(super) fn expand<'a, 'b>(
+    transform: Ntt<'a>,
+    roots: &[u64],
+    seed: [u8; 32],
+    out: &'b mut [u64],
+) -> Result<Poly<'a, Coeff, &'b mut [u64]>, Error> {
+    let mut stream = ChaCha8Rng::from_seed(Sha256::digest(seed).into());
+    for (limb, m) in out.chunks_exact_mut(N).zip(transform.ring().moduli()) {
+        let q = m.value();
+        let cutoff = q.wrapping_neg() % q;
+        for x in limb {
+            *x = uniform(q, cutoff, || stream.next_u64());
+        }
+    }
+    Ok(transform.interpolate(roots, out)?)
 }
 
 // The low word must be at least 2^64 mod q for the high word to be

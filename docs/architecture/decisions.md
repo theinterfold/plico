@@ -217,4 +217,28 @@ The existing `CiphertextProduct` arithmetic primitive remains available
 for independent scaling checks. Its three raw arrays have no V1 encoding
 or admission path. The V1 evaluator only returns the final pair.
 
+### D28: reproducible public deals
+
+The [fixture](../../crates/bfv/src/fixture.rs) uses SHA-256 on public
+labels. The version, setup, request, ordered committee and original party
+fix the summand `s`, ephemeral `r`, errors and Shamir masks. C0 expands a
+single seed in the fork's transport slot order. Preserve all N slots in
+the view. Self stays local. A missing destination uses the dealer's key
+for a proof-only placeholder. The C3 label also includes the destination,
+route, lane, limb and actual key commitment.
+
+For diagonal gadget `g`, summing over exactly the same H dealers gives
+`B = −aS + E`, `D0 = −d1·S + gR + E0` and `D2 = aR + gS + E2`.
+Then `(D0+d1·S)B + D2·S = gS² + gR·E + E0·B + E2·S`.
+Using different summands would invalidate the cancellation. Bind each
+dealer's ordered rows, `r`, C2 roots and deliveries in one manifest.
+The application checks the signatures, proofs and exact signed bytes.
+
+One lane at a time keeps a single `N·6·n`-word distribution matrix.
+Each recipient key is prepared once per lane for six encryptions. Keep
+the two passes separate to avoid retaining a second matrix. C4 checks the
+local key pair, remote ciphertexts and all recovered roots before lending
+the two aggregates. Its roster digest includes the frozen view and exact
+manifest order. The application must persist the actual publications.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

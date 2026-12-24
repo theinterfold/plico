@@ -14,6 +14,7 @@
 
 mod client;
 mod evaluation;
+pub mod fixture;
 mod key;
 mod profile;
 mod safe;

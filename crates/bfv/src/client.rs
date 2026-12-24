@@ -33,7 +33,7 @@ impl Ciphertext {
             .chunks_exact(COMPONENT)
             .zip(out.chunks_exact_mut(Setup::WORDS))
         {
-            unpack(row.strip_prefix(HEADER).ok_or(Error::InvalidContext)?, dst);
+            unpack::<53>(row.strip_prefix(HEADER).ok_or(Error::InvalidContext)?, dst);
             let _ = Profile::Minimum.threshold().import_coeffs(dst)?;
         }
         Ok(())
@@ -49,7 +49,7 @@ impl Ciphertext {
             .zip(words.chunks_exact(Setup::WORDS))
         {
             row[..HEADER.len()].copy_from_slice(HEADER);
-            pack(src, &mut row[HEADER.len()..]);
+            pack::<53>(src.iter().copied(), &mut row[HEADER.len()..]);
         }
         Ok(Self {
             digest: Keccak256::digest(out).into(),

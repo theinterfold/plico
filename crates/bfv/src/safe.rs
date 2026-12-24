@@ -106,7 +106,15 @@ impl Packing {
     pub fn absorb(
         self,
         sponge: &mut Sponge<'_>,
+        row: impl ExactSizeIterator<Item = i128>,
+    ) -> Result<(), Error> {
+        self.for_each(row, |field| sponge.push(field))
+    }
+
+    pub(super) fn for_each(
+        self,
         mut row: impl ExactSizeIterator<Item = i128>,
+        mut emit: impl FnMut(Fr) -> Result<(), Error>,
     ) -> Result<(), Error> {
         // Start a new group at every limb or chunk. The final group's
         // unfilled slots encode coefficient zero, whose shifted digit is nonzero.
@@ -120,7 +128,7 @@ impl Packing {
                 word.0[0] |= d as u64;
                 word.0[1] |= (d >> 64) as u64;
             }
-            sponge.push(Fr::from_bigint(*word).ok_or(Error::InvalidContext)?)?;
+            emit(Fr::from_bigint(*word).ok_or(Error::InvalidContext)?)?;
         }
         Ok(())
     }
