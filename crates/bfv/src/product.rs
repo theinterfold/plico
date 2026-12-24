@@ -7,6 +7,13 @@ use plico_math::rns::{
 
 /// Multiply two ciphertexts before relinearization. The three components
 /// are a₀b₀, a₀b₁+a₁b₀ and a₁b₁, each scaled by t/Q and rounded once.
+///
+/// Center each input in Q before extending it. For each integer coefficient
+/// X, compute `r = center_Q(tX)` and recover `h = (tX−r)/Q` modulo P. Odd Q
+/// makes the nearest integer unique. With `M = (Q−1)/2`, even the middle
+/// coefficient satisfies `|X| ≤ 2nM²`, so `2|h| ≤ tn(Q−2+1/Q)+1 < tnQ`.
+/// Requiring `P > tnQ` makes the centered lift of h exact. Only its residues
+/// in Q leave this operation; P is temporary workspace.
 pub struct CiphertextProduct<'a> {
     q: Ntt<'a>,
     p: Ntt<'a>,
