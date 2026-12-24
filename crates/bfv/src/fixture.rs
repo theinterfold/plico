@@ -315,10 +315,11 @@ impl<'a> Fixture<'a> {
         })
     }
 
-    /// Freeze all N positions before the dealer draws. A missing C0 slot is
-    /// explicit. The caller persists and authenticates `id()` before replay.
+    /// Freeze all N positions with at least H present keys before dealer
+    /// draws. The caller persists and authenticates `id()` before replay.
     pub fn freeze<'b>(&'b self, recipients: &'b [Option<C0<'b>>]) -> Result<View<'b>, Error> {
-        if recipients.len() != self.profile.sizes().0 {
+        let (n, h, _) = self.profile.sizes();
+        if recipients.len() != n || recipients.iter().flatten().count() < h {
             return Err(Error::InvalidMembers);
         }
         let mut h = Sha256::new();

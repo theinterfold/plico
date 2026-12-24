@@ -93,6 +93,23 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
     ));
     let missing = [recipients[0], None, recipients[2]];
     let gap = fixture.freeze(&missing).unwrap();
+    // Every accepted dealer needs its own C0. Fewer than H keys can
+    // never produce an accepted roster, even with N explicit positions.
+    for incomplete in [&recipients[..2], &[recipients[0], None, None], &[None; 3]] {
+        assert!(matches!(
+            fixture.freeze(incomplete),
+            Err(Error::InvalidMembers)
+        ));
+    }
+    let foreign = Request {
+        id: [9; 32],
+        ..request
+    };
+    let other = Fixture::new(&h, &setup, profile, foreign, &dkg, &aux).unwrap();
+    assert!(matches!(
+        other.freeze(&recipients),
+        Err(Error::InvalidContext)
+    ));
     // Missing slot 1 uses the dealer key for proof only, never party 2's.
     assert!(gap.check(view.id()).is_err());
     assert_eq!(gap.route(0, 1).unwrap(), Route::Placeholder);
@@ -207,6 +224,21 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
         dealers.push(record);
     }
     assert_eq!((rows.len(), delivery.len()), (36, 72));
+    // Plico public derivation v1. Dropping a coin label or a row from
+    // the manifest can preserve all local equations. Pin the frozen keys
+    // and both complete documents separately from the V1 commitments.
+    assert_eq!(
+        view.id(),
+        digest("9bc6dbf7830deaa5c54223eed447f1f249265993a1853e7d5b155d63346bde28")
+    );
+    assert_eq!(
+        dealers[0].document(),
+        digest("db073cefe441a6817fb7e4b1ee731c4bf659baaec8e82357e54e2c20b3eb0c9d")
+    );
+    assert_eq!(
+        dealers[1].document(),
+        digest("2d0e0c708318d7d5156fef13c6e9acd48d7e272dc5b9ae0fcf95d97a5556def9")
+    );
     // Independently computed C2a, C2b and r, in that order. The roots
     // include all chunks, so a change to an interior coefficient matters.
     assert_eq!(
@@ -291,8 +323,39 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
     );
     assert!(view.accept(session, &dealers[..1], |_, _| Ok(())).is_err());
     assert!(gap.accept(session, &dealers, |_, _| Ok(())).is_err());
+    let wrong = Session::new(profile, foreign, session.roster()).unwrap();
+    assert!(matches!(
+        view.accept(wrong, &dealers, |_, _| panic!()),
+        Err(Error::InvalidContext)
+    ));
+    // The duplicate has a valid document for dealer 0. Silently selecting
+    // the first match for each party would lose the extra submission.
+    let duplicate = view
+        .replay(
+            view.id(),
+            0,
+            DealerWork {
+                words: &mut words,
+                factors: &mut factors,
+                errors: &mut errors,
+            },
+            &mut other,
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(duplicate.document(), dealers[0].document());
+    dealers.push(duplicate);
+    assert!(matches!(
+        view.accept(session, &dealers, |_, _| panic!()),
+        Err(Error::InvalidContext)
+    ));
+    dealers.pop();
     dealers.reverse();
     let accepted = view.accept(session, &dealers, |_, _| Ok(())).unwrap();
+    assert_eq!(
+        accepted.id(),
+        digest("08f8bda936f1caa2490a1ac791befc127d7097630bc6697ec4b7f000a86f58b4")
+    );
     let mut envelope = vec![0; Setup::ENVELOPE_BYTES];
     let read = |id, c, i, out: &mut [u64]| {
         let data = &rows
@@ -415,6 +478,33 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
         ));
         assert!(words.iter().all(|&x| x == 0));
     }
+    // Adding the same unit to c₀ in both transport limbs changes the
+    // ciphertext commitment but leaves the decoded share unchanged:
+    // one unit is far below the Q_transport / t rounding margin. The
+    // plaintext root alone would accept the substituted delivery.
+    assert!(matches!(
+        candidate.recover::<()>(
+            &key,
+            Recipient {
+                member: 1,
+                secret: &secrets[1]
+            },
+            &mut words,
+            |id, out| {
+                read(id, out)?;
+                for (limb, q) in out[..2 * n]
+                    .chunks_exact_mut(n)
+                    .zip(profile.transport().moduli())
+                {
+                    limb[0] = (limb[0] + 1) % q.value();
+                }
+                Ok(())
+            },
+            |_| panic!(),
+            |_| panic!()
+        ),
+        Err(Error::InvalidShare)
+    ));
     for member in [0u8, 1, 2] {
         let mut count = 0;
         candidate
@@ -430,19 +520,21 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
                     assert_eq!(row.id.dealer, [0, 2][count / 6 % 2]);
                     assert_eq!(row.id.recipient, member);
                     assert_eq!(usize::from(row.id.limb), count % 6);
-                    if count == 0 {
-                        let mut fields = 0;
-                        row.carriers(|bytes| {
-                            // Low 60 bits = first native residue of this
-                            // reversed group, including the 2^56 offset.
-                            let low = u64::from_be_bytes(bytes[24..].try_into().unwrap())
-                                & ((1 << 60) - 1);
-                            assert_eq!(low, (1 << 56) + row.message[n - 4 * (fields + 1)]);
-                            fields += 1;
-                            Ok(())
-                        })?;
-                        assert_eq!(fields, n / 4);
-                    }
+                    // C4 reverses the entire row, unlike the per-chunk C2
+                    // traversal. A reversed group puts its first native word
+                    // at the low end. Two 120-bit halves fit in u128 each;
+                    // check all digits, the unused top bits and the offset.
+                    let mut groups = row.message.rchunks_exact(4);
+                    row.carriers(|bytes| {
+                        let g = groups.next().unwrap();
+                        let digit = |x: u64| (1u128 << 56) + u128::from(x);
+                        let low = digit(g[0]) + (digit(g[1]) << 60);
+                        let high = digit(g[2]) + (digit(g[3]) << 60);
+                        assert_eq!(bytes[..16], (high >> 8).to_be_bytes());
+                        assert_eq!(bytes[16..], (low | high << 120).to_be_bytes());
+                        Ok(())
+                    })?;
+                    assert_eq!(groups.len(), 0);
                     count += 1;
                     Ok(())
                 },
@@ -486,4 +578,59 @@ fn one_nonprefix_deal_binds_both_keys_and_recovers_both_lanes() {
             );
         }
     }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "secure-16384 Micro dealer")]
+fn micro_dealer_binds_eight_chunks_per_limb() {
+    // Micro and Small use eight 2048-coefficient leaves per limb. The
+    // Minimum fixture uses two larger leaves and cannot detect drift here.
+    let p = Profile::Micro;
+    let n = p.threshold().degree();
+    let h = Commitments::default();
+    let mut table = vec![0; Setup::WORDS];
+    let setup = Setup::new(&mut table).unwrap();
+    let mut dkg = fixtures::Basis::new(
+        n,
+        &p.transport()
+            .moduli()
+            .iter()
+            .map(|q| q.value())
+            .collect::<Vec<_>>(),
+    );
+    let mut aux = fixtures::Basis::new(n, &fixtures::primes(n, 60, 2));
+    let (dkg, aux) = (dkg.transform(), aux.transform());
+    let f = Fixture::new(&h, &setup, p, seeded::request(), &dkg, &aux).unwrap();
+    let mut words = vec![0; f.scratch_words()];
+    let mut keys = vec![vec![0; 4 * n]; p.sizes().0];
+    let mut secret = vec![0; n];
+    let slots: Vec<_> = keys
+        .iter_mut()
+        .enumerate()
+        .map(|(i, k)| {
+            Some(
+                f.c0(i as u8, k, &mut secret, &mut words, |_| Ok(()))
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let view = f.freeze(&slots).unwrap();
+    let mut links = vec![Link::default(); view.links()];
+    let record = view
+        .replay(
+            view.id(),
+            3,
+            DealerWork {
+                words: &mut words,
+                factors: &mut vec![0; 3 * n],
+                errors: &mut vec![0; 2 * n],
+            },
+            &mut links,
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(
+        record.document(),
+        digest("e78592ea8c0d9259e11cc592e869debc7f0fb56be444171db9f7c8b4df568fef")
+    );
 }
