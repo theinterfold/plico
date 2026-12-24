@@ -16,6 +16,36 @@ use plico_math::rns::Ring;
 
 const ROSTER: [u8; 14] = [0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13, 14, 16, 18];
 
+fn full_digest(words: &[u64]) -> [u8; 32] {
+    use sha3::{Digest, Keccak256};
+    let mut signed = Keccak256::new();
+    signed.update(b"plico/full-share/v1");
+    for x in words {
+        signed.update(x.to_le_bytes());
+    }
+    signed.finalize().into()
+}
+
+// For this public fixture every key coefficient is x and every noise
+// coefficient is 2x. In c₁·s, terms past j wrap with a minus sign, so
+// coefficient j is x times (twice the prefix sum through j minus the total).
+// Even 19·16384·max(qᵢ) fits in i128. This also gives a correct point for
+// a recipient outside the roster without granting it a permit.
+fn partial_at(ciphertext: &[u64], x: i128) -> Vec<u64> {
+    let ring = Profile::Small.threshold();
+    let (a, b) = ciphertext.split_at(Setup::WORDS);
+    let mut out = Vec::with_capacity(a.len());
+    let n = ring.degree();
+    for ((a, b), q) in a.chunks_exact(n).zip(b.chunks_exact(n)).zip(ring.moduli()) {
+        let mut sum = -b.iter().map(|&v| i128::from(v)).sum::<i128>();
+        for (&u, &v) in a.iter().zip(b) {
+            sum += 2 * i128::from(v);
+            out.push((i128::from(u) + x * (sum + 2)).rem_euclid(i128::from(q.value())) as u64);
+        }
+    }
+    out
+}
+
 #[test]
 fn all_late_small_quorums_recover_the_intercept() {
     // Applying the weights to the monomials 1,x,...,x⁹ tests every
@@ -65,6 +95,12 @@ fn retry_requires_the_complete_stored_publication() {
     let bytes = b"key rows, shares, proof and signature";
     let document = [8; 32];
     let saved = Stored::bind(document, bytes).unwrap();
+    // Independent Keccak over the V1 tag, instance and complete bytes.
+    // A changed layout could otherwise still round-trip in a new binary.
+    assert_eq!(
+        saved.digest,
+        seeded::digest("e3b078b87f0568012365be1c57bc0d5af01c1bbd4f156b71d4bd337244ba432a")
+    );
     assert_eq!(saved.replay(document, bytes).unwrap(), bytes);
     assert!(saved.replay(document, &bytes[..bytes.len() - 1]).is_err());
     assert!(saved.replay([9; 32], bytes).is_err());
@@ -299,21 +335,27 @@ fn authorized_product_and_late_replacement() {
         )
         .is_err()
     );
-    // Both sides agree on the byte digest, but the commitment came from a
-    // different pair. An equality check on the verified record alone passes.
-    let mut misbound = release;
-    misbound.result.output.commitment = signals[0].ciphertext.commitment;
-    assert!(matches!(
-        run.with_authorized::<()>(
-            &admission,
-            misbound,
-            &buffer,
-            &mut work,
-            || Ok(misbound),
-            |_| panic!()
-        ),
-        Err(Error::InvalidShare)
-    ));
+    // Both sides agree on a misbound record. Check the digest and the
+    // mathematical commitment independently against the actual bytes.
+    let mut commitment = release;
+    commitment.result.output.commitment = signals[0].ciphertext.commitment;
+    let mut digest = release;
+    digest.result.output.digest = signals[0].ciphertext.digest;
+    for misbound in [commitment, digest] {
+        assert!(matches!(
+            run.with_authorized::<()>(
+                &admission,
+                misbound,
+                &buffer,
+                &mut work,
+                || Ok(misbound),
+                |_| panic!()
+            ),
+            Err(Error::InvalidShare)
+        ));
+    }
+    let mut ciphertext = vec![0; 2 * w];
+    assert_eq!(h.inspect(&buffer, &mut ciphertext).unwrap(), result.output);
     run.with_authorized(
         &admission,
         release,
@@ -358,7 +400,6 @@ fn authorized_product_and_late_replacement() {
                         Err(Error::InvalidContext)
                     ));
                     for bad in [
-                        Slot { member: 1, ..slot },
                         Slot { member: 0, ..slot },
                         Slot { index: 1, ..slot },
                         Slot {
@@ -378,6 +419,18 @@ fn authorized_product_and_late_replacement() {
                             )
                             .is_err()
                         );
+                    }
+                    // Duplicate and reordered IDs are all in the roster.
+                    // A membership check alone would admit both lists.
+                    let mut duplicate = eligible.to_vec();
+                    duplicate[0] = duplicate[1];
+                    let mut reversed = eligible.to_vec();
+                    reversed.swap(0, 1);
+                    for malformed in [duplicate, reversed] {
+                        assert!(matches!(
+                            auth.reserve(record, &malformed, &pair, |_| panic!()),
+                            Err(Error::InvalidMembers)
+                        ));
                     }
                     assert!(
                         auth.reserve(
@@ -404,8 +457,25 @@ fn authorized_product_and_late_replacement() {
                         auth.reserve(record, eligible, &pair, |_| Err(Error::Unavailable))
                             .is_err()
                     );
-                    let Action::Open(first) =
-                        auth.reserve(record, eligible, &pair, |r| Ok(History::Reserved(r)))?
+                    let Action::Open(first) = auth.reserve(record, eligible, &pair, |r| {
+                        // Independent Keccak over the ordered V1 fields for
+                        // the output and party 5's reservation. Omitting the
+                        // domain or receipt would alias distinct releases.
+                        assert_eq!(r.receipt, release.receipt);
+                        assert_eq!(
+                            r.output.target,
+                            seeded::digest(
+                                "2e24ee4b3b2efad3d6f58a137421a5537eaa56493e2e059917538ab8f37e5743"
+                            )
+                        );
+                        assert_eq!(
+                            r.id(),
+                            seeded::digest(
+                                "28e89b554bf227a8be482a047b7891ac29a92232e32ab8d112da5628754d6de3"
+                            )
+                        );
+                        Ok(History::Reserved(r))
+                    })?
                     else {
                         panic!()
                     };
@@ -447,19 +517,25 @@ fn authorized_product_and_late_replacement() {
                         auth.reserve(stale, eligible, &pair, |_| Ok(History::Reserved(saved)))
                             .is_err()
                     );
-                    let Action::Open(retry) =
-                        auth.reserve(record, eligible, &pair, |_| Ok(History::Reserved(saved)))?
-                    else {
-                        panic!()
-                    };
-                    let mut changed = noise.clone();
-                    changed[0] += 1;
-                    let different = h.check_aggregates(slot, &key, &mut changed, |_, _| true)?;
-                    assert!(matches!(
-                        retry.open::<()>(different, &mut scratch, |_, _| panic!()),
-                        Err(Error::InvalidShare)
-                    ));
-                    assert!(changed.iter().all(|&x| x == 0));
+                    // Change just the noise, then restore identical values
+                    // under member 6. Matching anchors cannot transfer a slot.
+                    for (delta, member) in [(1, member), (0, 6)] {
+                        let Action::Open(retry) = auth
+                            .reserve(record, eligible, &pair, |_| Ok(History::Reserved(saved)))?
+                        else {
+                            panic!()
+                        };
+                        let mut changed = noise.clone();
+                        changed[0] += delta;
+                        let slot = Slot { member, ..slot };
+                        let different =
+                            h.check_aggregates(slot, &key, &mut changed, |_, _| true)?;
+                        assert!(matches!(
+                            retry.open::<()>(different, &mut scratch, |_, _| panic!()),
+                            Err(Error::InvalidShare)
+                        ));
+                        assert!(changed.iter().all(|&x| x == 0));
+                    }
                 }
                 let Action::Open(permit) = auth.reserve(record, eligible, &pair, |r| {
                     Ok(History::Reserved(interrupted.map_or(r, |c| c.reservation)))
@@ -478,6 +554,7 @@ fn authorized_product_and_late_replacement() {
                     // Same pinned inputs on unfinished recovery, no new coins.
                     assert_eq!(statement, first);
                 }
+                assert!(words == partial_at(&ciphertext, i128::from(x)));
                 assert!(noise.iter().all(|&x| x == 0));
                 // After the durable write the caller only receives the stored
                 // bytes. Neither a restored noise buffer nor a new proof is needed.
@@ -513,6 +590,10 @@ fn authorized_product_and_late_replacement() {
                 statements.push(statement);
                 values.push(words);
             }
+            // Party 1 has a valid point at x=2, with its own C4, prefix and
+            // full digest. Even a sorted eligible list naming it cannot
+            // expand the frozen roster at reservation, arrival or selection.
+            let outside = partial_at(&ciphertext, 2);
             let mut shares: Vec<_> = chosen
                 .iter()
                 .zip(&values)
@@ -521,10 +602,58 @@ fn authorized_product_and_late_replacement() {
                     values: ring.import_coeffs(v).unwrap(),
                 })
                 .collect();
+            let mut named = eligible.to_vec();
+            named.insert(0, 1);
+            let mut claims = statements.clone();
+            let c4 = &mut claims[0].reservation.c4;
+            c4.slot.member = 1;
+            for ((_, anchor), v) in c4.anchors.iter_mut().zip([2, 4]) {
+                *anchor = h.aggregate(&ring.import_coeffs(&vec![v; w])?)?;
+            }
+            assert!(matches!(
+                auth.reserve(*c4, &named, &pair, |_| panic!()),
+                Err(Error::InvalidMembers)
+            ));
+            let prefix = outside.chunks_exact(n).map(|row| &row[..Profile::WIDTH]);
+            claims[0].commitment = h.decryption_share(ring, Profile::WIDTH, prefix)?;
+            claims[0].digest = full_digest(&outside);
+            shares[0] = Share {
+                id: 1,
+                values: ring.import_coeffs(&outside)?,
+            };
+            assert_eq!(
+                auth.check_share(&named, &claims[0], &shares[0]),
+                Err(Error::InvalidMembers)
+            );
+            assert_eq!(
+                auth.combine::<()>(
+                    &named,
+                    &claims,
+                    &shares,
+                    &mut scratch,
+                    |_| panic!(),
+                    |_| panic!()
+                ),
+                Err(Error::InvalidMembers)
+            );
+            shares[0] = Share {
+                id: chosen[0],
+                values: ring.import_coeffs(&values[0])?,
+            };
             let verify = |i: usize| Ok(statements[i]);
             // A receiver can check one candidate before the other members
             // have responded. Expulsion must still take effect at selection.
             auth.check_share(eligible, &statements[0], &shares[0])?;
+            // The six larger auxiliary primes accept the exact same words.
+            // The signed bytes and prefix alone cannot identify the ring.
+            let wrong_ring = Share {
+                id: chosen[0],
+                values: aux.ring().import_coeffs(&values[0])?,
+            };
+            assert_eq!(
+                auth.check_share(eligible, &statements[0], &wrong_ring),
+                Err(Error::InvalidShare)
+            );
             assert_eq!(
                 auth.check_share(&chosen[1..], &statements[0], &shares[0]),
                 Err(Error::InvalidMembers)
@@ -544,16 +673,32 @@ fn authorized_product_and_late_replacement() {
                 );
                 assert_eq!(bad, Err(error()));
             }
+            // Check both lengths before calling the verifier. A zip alone
+            // would pass an unchecked eleventh claim through to C7.
+            let mut surplus = statements.clone();
+            surplus.push(statements[9]);
+            for (claims, rows) in [
+                (statements.as_slice(), &shares[..9]),
+                (&surplus, shares.as_slice()),
+            ] {
+                assert_eq!(
+                    auth.combine::<()>(
+                        eligible,
+                        claims,
+                        rows,
+                        &mut scratch,
+                        |_| panic!(),
+                        |_| panic!()
+                    ),
+                    Err(Error::InvalidMembers)
+                );
+            }
             let mut reject = |active: &[u8], claims: &[C6], rows: &[Share<'_>]| {
                 auth.combine::<()>(active, claims, rows, &mut scratch, verify, |_| panic!())
                     .unwrap_err()
             };
             assert_eq!(
                 reject(&eligible[..eligible.len() - 1], &statements, &shares),
-                Error::InvalidMembers
-            );
-            assert_eq!(
-                reject(eligible, &statements, &shares[..9]),
                 Error::InvalidMembers
             );
             shares[1].id = shares[0].id;
@@ -646,16 +791,10 @@ fn authorized_product_and_late_replacement() {
             // quorum interpolates that same constant, which decodes to 32768.
             // Supply matching full digests to reach the independent tail check.
             for (row, claim) in values.iter_mut().zip(&mut statements) {
-                use sha3::{Digest, Keccak256};
                 for (limb, q) in row.chunks_exact_mut(n).zip(ring.moduli()) {
                     limb[n - 1] = q.value() / 2;
                 }
-                let mut signed = Keccak256::new();
-                signed.update(b"plico/full-share/v1");
-                for x in row {
-                    signed.update(x.to_le_bytes());
-                }
-                claim.digest = signed.finalize().into();
+                claim.digest = full_digest(row);
             }
             let tailed: Vec<_> = chosen
                 .iter()
