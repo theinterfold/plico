@@ -107,7 +107,7 @@ pub(crate) fn check_key(ring: Ring<'_>, key: [&[i64]; 2]) -> Result<(), Error> {
 
 impl<'a> Transport<'a> {
     /// Each share modulus must fit in t. Every transport prime must exceed t.
-    /// The auxiliary pair must cover the exact centered key times ternary u.
+    /// The auxiliary product must cover the exact centered key times ternary u.
     pub fn new(
         committee: Committee<'a>,
         ntt: Ntt<'a>,
@@ -131,7 +131,10 @@ impl<'a> Transport<'a> {
         let max = ring.moduli().iter().map(Modulus::value).max().unwrap();
         let product = BoundedProduct::new(ring, aux, max / 2, 1)?;
         let size = ring.residue_count();
-        let words = (4 * size + 6 * n).max(size + n + decode_words(ring)?);
+        // Each ring fits a u64 slice. Serial rows use two auxiliary operands
+        // independent of the number of limbs in the optional prepared key.
+        let encrypt = 4 * size + 2 * n + 2 * product.operand_words();
+        let words = encrypt.max(size + n + decode_words(ring)?);
         if words > isize::MAX as usize / 8 {
             return Err(PolyError::CapacityExceeded.into());
         }
@@ -152,9 +155,14 @@ impl<'a> Transport<'a> {
         self.words
     }
 
-    /// Two components times two auxiliary primes, for every transport limb.
-    pub fn key_words(&self) -> usize {
-        4 * self.ntt.ring().residue_count()
+    /// Two components across `k` transport and `m` auxiliary primes: `2kmn`.
+    /// If this exceeds a slice, [`Self::encrypt`] remains available.
+    pub fn key_words(&self) -> Result<usize, PolyError> {
+        // prepared_words already bounds one component by isize::MAX / 8.
+        let words = 2 * self.product.prepared_words()?;
+        (words <= isize::MAX as usize / 8)
+            .then_some(words)
+            .ok_or(PolyError::CapacityExceeded)
     }
 
     /// Prepare one recipient's public key across rows. Authenticate its
@@ -170,7 +178,7 @@ impl<'a> Transport<'a> {
         authenticate: impl FnOnce([u8; 32], u8, [&[i64]; 2]) -> bool,
         use_key: impl FnOnce(&PreparedKey<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let words = self.key_words();
+        let words = self.key_words()?;
         if storage.len() < words {
             return Err(PolyError::WrongLength.into());
         }
@@ -283,7 +291,8 @@ impl<'a> Transport<'a> {
             let (z, buf) = buf.split_at_mut(n);
             let (ciphertext, buf) = buf.split_at_mut(2 * size);
             let (r, buf) = buf.split_at_mut(2 * size);
-            let (right, work) = buf[..4 * n].split_at_mut(2 * n);
+            let words = self.product.operand_words();
+            let (right, work) = buf[..2 * words].split_at_mut(words);
             for (j, &msg) in row.message.iter().enumerate() {
                 // Both factors are below t, so the carry is below t < 2^62.
                 let (carry, digit) = self.t.div_rem(u128::from(self.scale) * u128::from(msg));

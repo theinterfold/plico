@@ -6,7 +6,7 @@ mod projection;
 
 use cmov::Cmov;
 pub use poly::{Coeff, NegacyclicNtt, Ntt, Poly, PolyError, Ring};
-pub use product::{BoundedProduct, PreparedFactor, PreparedLeft};
+pub use product::{BoundedProduct, PreparedFactor, PreparedLeft, ProductDigits, SplitProduct};
 pub use projection::Projection;
 use zeroize::Zeroize;
 

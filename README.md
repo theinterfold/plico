@@ -5,7 +5,10 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
 
 - [`plico-math`](crates/math/src/rns) checks residues and polynomial rings. It
   provides negacyclic transforms, exact changes of residue basis and bounded
-  signed products.
+  signed products. [`BoundedProduct`](crates/math/src/rns/product.rs) accepts
+  any nonempty auxiliary basis of disjoint transform primes with product
+  `P > 2nAB` for coefficient bounds `A,B`. `multiply_centered_wide` returns
+  signed mixed-radix digits when a coefficient can exceed `i128`.
 - [`plico-bfv`](crates/bfv/src) decodes and multiplies ciphertexts, samples
   signed values, deals and transports shares, prepares partial decryptions
   and interpolates a selected quorum. The optional `v1` feature computes
@@ -19,17 +22,22 @@ coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)
 shows how to recover from the shares each recipient decrypted.
 
 [`Transport::with_key`](crates/bfv/src/encryption.rs) prepares a public
-recipient key for several rows. With `v1`, [checked inputs](crates/bfv/src/checked.rs)
+recipient key for several rows. If `key_words()` reports `CapacityExceeded`,
+use `encrypt` directly. With `v1`, [checked inputs](crates/bfv/src/checked.rs)
 let a caller verify aggregates and an output once, then reserve and open
 with the same borrowed values. Each opening consumes one noise slot. Build
 [`Decryption`](crates/bfv/src/decryption.rs) and size its scratch before
-reserving a slot. Its two auxiliary primes must have product `P > 2n·b²`,
-where `b` is the largest centered coefficient magnitude in the committee ring.
+reserving a slot. For maximum centered magnitude `b` and auxiliary prime
+product `P`, partial decryption uses one product per limb if `P > 2n·b²`,
+including when the product exceeds `i128`.
+Otherwise it uses two products if `P > 2n·b·2³⁰` and rejects smaller windows.
 
 Ring degrees are powers of two. Each modulus fits in 62 bits. Transforms
 require degree `n ≥ 8` and primes congruent to `1` modulo `2n`. The
 [sharing API](crates/bfv/src/sharing.rs) supports up to 255 members and
-256 prime limbs. Each prime must exceed the committee size.
+256 share primes, each larger than the committee size. This limit applies
+only to the labelled shares. Auxiliary prime counts depend on the caller's
+choice of transform and available storage.
 
 Applications own parameter selection, authentication, proofs, persistent
 state and wire formats. Keep their interoperability tests with the integration.
