@@ -17,6 +17,7 @@ mod evaluation;
 pub mod fixture;
 mod key;
 mod profile;
+pub mod release;
 mod safe;
 mod setup;
 

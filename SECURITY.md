@@ -49,6 +49,12 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   Cap the size of every entry and supply the complete bytes even for
   rejected occurrences. `Run::admit` trusts the caller's verification result.
   Guest execution alone cannot establish that ciphertexts are fresh or bounded.
+- `Run::with_authorized` requires an independent application verdict. Confirm
+  finality, current eligibility and both reservation indexes atomically.
+  Keep an exclusive lease until the result is durable or the attempt stops.
+  A `Stored` digest cannot detect rollback. Authenticate the latest revision
+  outside the store and fail closed on missing, stale or partial records.
+  Verify C4 and the signed full-share digest independently of the C6 prefix.
 
 ## Cleanup
 
@@ -62,6 +68,8 @@ and transfers it to `Opening` on success. The caller clears the aggregate key.
 `DealerWork` clears its matrix, factors and errors. Recovery clears the C4
 aggregates and decrypted rows when its callbacks finish. The caller clears
 saved transport secrets, local shares and every staged or persisted copy.
+`Authorized::combine` clears the reconstructed phase and decoded message.
+The caller clears the full shares and every copy retained for C6 and C7.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
 error or Rust unwinding. This includes conversion bytes, products and their

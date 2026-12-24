@@ -8,7 +8,7 @@ mod generation;
 mod recovery;
 use super::{
     Commitments, Profile, Request, Setup,
-    profile::{L, N},
+    profile::{COORDS, L, N},
 };
 use crate::{
     Error,
@@ -23,9 +23,6 @@ use sha2::{Digest, Sha256};
 
 type Hash = [u8; 32];
 const W: usize = Setup::WORDS;
-const COORDS: [u8; 19] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
-];
 
 fn hash(parts: &[&[u8]]) -> Hash {
     let mut h = Sha256::new();
@@ -134,9 +131,9 @@ impl<'a> Fixture<'a> {
         if dkg.ring() != profile.transport() {
             return Err(Error::InvalidContext);
         }
-        let (parties, h, t) = profile.sizes();
+        let parties = profile.sizes().0;
         let ring = profile.threshold();
-        let committee = Committee::new(ring, &COORDS[..parties], h, t)?;
+        let committee = profile.committee()?;
         let tx = Transport::new(committee, dkg, &ring.moduli()[0], aux, Profile::ERROR)?;
         let threshold = BoundedProduct::new(ring, aux, ring.moduli()[0].value() / 2, 1)?;
         let transport =
