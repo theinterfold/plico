@@ -37,6 +37,7 @@ authenticated records, proof adapters and persistence.
 | D29 | [Reserve before restore](#d29-reserve-before-restore). | An unfinished attempt can recover the same partial. A completed one can only retransmit. |
 | D30 | [Reuse the four tensor inputs](#d30-reuse-the-four-tensor-inputs). | The fourth buffer can hold the remainder once the three products are written. |
 | D31 | [Check native allocation counts](#d31-native-resource-limits). | Detect hidden heap work separately from caller-provided scratch. |
+| D32 | [Scope intermediate words to one operation](#d32-keep-intermediate-words-within-their-operation). | Limit reuse of draw, quotient and packing temporaries. |
 
 ### D9: one reciprocal per modulus
 
@@ -327,7 +328,11 @@ before every attempt. Split quotients use the modulus reciprocal for each
 word, including the carry from the previous word. Retry counts still vary.
 The [C4 carrier](../../crates/bfv/src/fixture/recovery.rs) fits in 240 bits,
 so it can borrow the guarded packing integer and export its bytes directly.
-Only sponge absorption needs the conversion into a field element. See the
-[cleanup limits](../../SECURITY.md#cleanup) before considering private use.
+Only sponge absorption needs the conversion into a field element.
+
+After checking lengths, scan the whole client message and coins, decoded
+share or result tail before deciding whether to accept it. This removes
+source-level early exits within those scans. It gives no timing guarantee.
+See the [cleanup limits](../../SECURITY.md#cleanup) before considering private use.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

@@ -74,8 +74,8 @@ fn mask_labels_and_exact_cutoff() {
 
 #[test]
 fn failed_mask_draw_discards_the_entire_admitted_limb() {
-    // The first polynomial is 2−x mod 17. On the second polynomial the
-    // source must see neither that mask nor the result of a rejected draw.
+    // The first polynomial is 2−x mod 17. The source must see a fresh
+    // zero word for the second polynomial even though the first draw succeeded.
     let basis = [Modulus::new(17).unwrap()];
     let ring = Ring::new(2, &basis).unwrap();
     let g = Committee::new(ring, &[1, 2, 3], 3, 2).unwrap();
