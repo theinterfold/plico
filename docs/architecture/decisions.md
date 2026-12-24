@@ -259,11 +259,24 @@ documents and receipts cannot grant another slot. The reservation pins the
 exact documents, receipt and C4 anchors. One attempt holds a permit and
 consumes its noise owner.
 
+Interfold persists the final bytes before sending. Include every signature,
+randomized proof and public input in the corresponding publication:
+
+- **Dealer:** pin the ceremony, versions, ordered committee and frozen C0
+  keys and routes before drawing. Save both contribution documents together:
+  PK, D0 and D2 rows, the common ephemeral commitment, both C2 distributions'
+  commitments, labelled C3 ciphertexts and the delivery manifest. Keep local
+  shares sealed separately. Proof placeholders never become deliveries.
+- **Opening:** save the reservation, accepted manifest and authorization
+  record with the exact output bytes and receipt. Preserve the full share
+  and signed C6 statement, including the C4 anchors, full digest and prefix
+  commitment. Keep any private recovery material separate from the payload.
+
 On restart check current authority, the latest sealed revision and exclusive
 ownership. Before a result write, only that reservation may restore the two
 aggregates and recompute the deterministic partial. Once committed, replay
-the complete signed bytes, including proofs. Never publish before that write.
-The application supplies atomicity, sealing and independent rollback checks.
+the complete signed bytes. A digest or seed cannot replace them. The
+application supplies atomicity, sealing and independent rollback checks.
 
 Verify each selected member's C4 anchors, full-share digest and C6 proof.
 The native prefix binds only the first 50 coefficients per limb. Interpolate
