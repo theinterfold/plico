@@ -288,8 +288,13 @@ impl Permit<'_> {
     }
 }
 
-/// C7 uses the same increasing one-based coordinates, C6 commitments and
-/// ascending native prefixes as recovery. The caller clears any retained copies.
+/// `shares` contains full polynomials. C7 uses only the first 50 native
+/// coefficients of each limb, in the same increasing one-based coordinate
+/// order as recovery. The caller clears any retained copies.
+///
+/// The prefix commitment cannot establish that the tail is zero. For
+/// example, `X²⁵·X²⁵` and zero have identical low 50 coefficients. A
+/// whole-result claim requires authenticated input bounds and execution.
 pub struct C7<'a> {
     pub coordinates: &'a [u8],
     pub claims: &'a [C6],
@@ -396,6 +401,8 @@ impl Authorized<'_> {
     /// Supply exactly the late selected C6 records and full shares in
     /// committee order. Independently verify the signed share digest, C4 and
     /// C6 proofs at each position. Only `InvalidProof` denotes proof failure.
+    /// Never pad a received prefix into a full share. This operation checks
+    /// the digest of every full share and rejects a nonzero decoded tail.
     pub fn combine<R>(
         &self,
         eligible: &[u8],

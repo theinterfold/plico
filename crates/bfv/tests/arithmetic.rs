@@ -308,6 +308,66 @@ fn level_zero_product_rounds_at_the_exact_half_step() {
     }
 }
 
+#[cfg(feature = "v1")]
+#[test]
+fn dealer_workspace_tracks_the_committee_and_auxiliary_basis() {
+    use plico_bfv::{
+        Error,
+        v1::{Commitments, Profile, Request, Setup, fixture::Fixture},
+    };
+
+    let hashes = Commitments::default();
+    let mut table = vec![0; Setup::WORDS];
+    let setup = Setup::new(&mut table).unwrap();
+    let request = Request {
+        chain: [1; 32],
+        contract: [2; 20],
+        id: [3; 32],
+        committee: [4; 32],
+    };
+    let n = 16384;
+    let qs: Vec<_> = Profile::Small
+        .transport()
+        .moduli()
+        .iter()
+        .map(|q| q.value())
+        .collect();
+    let mut dkg = Basis::new(n, &qs);
+    let dkg = dkg.transform();
+    for m in 1..=3 {
+        let mut aux = Basis::new(n, &primes(n, 62, m));
+        let aux = aux.transform();
+        for (profile, parties) in [
+            (Profile::Minimum, 3),
+            (Profile::Micro, 9),
+            (Profile::Small, 19),
+        ] {
+            let fixture = Fixture::new(&hashes, &setup, profile, request, &dkg, &aux);
+            if m == 1 {
+                // One 62-bit prime cannot cover 2n·floor(q/2) for a 55-bit limb.
+                assert!(matches!(
+                    fixture,
+                    Err(Error::Arithmetic(PolyError::InsufficientWindow))
+                ));
+            } else {
+                // The matrix takes 6N per party. Each auxiliary prime adds
+                // four prepared key limbs and two operands to the fixed 10N.
+                // A fixed two-prime size or a separate constant breaks this bound.
+                let expected = (6 * parties + 10 + 6 * m) * n;
+                assert_eq!(fixture.unwrap().scratch_words(), expected);
+            }
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "v1",
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[path = "arithmetic/witness.rs"]
+mod witness;
+
 #[cfg(all(
     feature = "v1",
     target_pointer_width = "64",
@@ -359,7 +419,7 @@ fn native_resource_limits() {
     });
     assert!(out[..n].iter().all(|&x| x == 32768));
     assert!(scratch.iter().all(|&x| x == 0));
-    let observed = format!(
+    let mut observed = format!(
         "v1-setup.requests {}\nv1-setup.bytes {}\n\
          small-square.requests {}\nsmall-square.scratch-bytes {}\n\
          small-decode.requests {}\nsmall-decode.scratch-bytes {}\n",
@@ -370,6 +430,7 @@ fn native_resource_limits() {
         decoded.count_total,
         scratch.len() * 8,
     );
+    witness::measure_rows(&mut observed);
     let limits = include_str!("../../../testing/native-limits.txt");
     assert!(observed == limits, "observed:\n{observed}limits:\n{limits}");
 }

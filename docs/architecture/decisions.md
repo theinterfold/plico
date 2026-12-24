@@ -38,6 +38,7 @@ authenticated records, proof adapters and persistence.
 | D30 | [Reuse the four tensor inputs](#d30-reuse-the-four-tensor-inputs). | The fourth buffer can hold the remainder once the three products are written. |
 | D31 | [Check native allocation counts](#d31-native-resource-limits). | Detect hidden heap work separately from caller-provided scratch. |
 | D32 | [Scope intermediate words to one operation](#d32-keep-intermediate-words-within-their-operation). | Limit reuse of draw, quotient and packing temporaries. |
+| D33 | [Reuse transport scratch before encryption](#d33-reuse-transport-scratch-before-encryption). | A dealer finishes the share matrix before preparing a recipient key. |
 
 ### D9: one reciprocal per modulus
 
@@ -313,10 +314,24 @@ length to check and avoids advancing two independent chunk iterators.
 ### D31: native resource limits
 
 The [release test](../../crates/bfv/tests/arithmetic.rs) measures V1
-commitment setup, a Small square and decoding on one thread. Use the
-pinned Rust toolchain, all features and default release flags on 64-bit
+commitment setup, a Small square, decoding,
+[C0, a complete deal, C3 and C6](../../crates/bfv/tests/arithmetic/witness.rs) on one
+thread. Use the pinned Rust toolchain, all features and default release flags on 64-bit
 Linux or macOS. Count allocation requests inside each operation and size
 caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
+
+C3 authenticates and prepares one recipient key. For each of six rows it
+fills the message, samples coins, computes the share root, authenticates
+the row and encrypts it. C6 checks the full ciphertext and both aggregates,
+reserves a fresh synthetic slot and hashes the full share and its prefix.
+Both use two 62-bit auxiliary primes and count evidence checks and cleanup
+through success and late cancellation.
+
+Prepare plans, transform tables, the C3 key and its commitment, and C6
+inputs and application records before counting. The C3 scratch and key
+limits exclude the caller's four preallocated row buffers (288 KiB for
+message, ephemeral and two errors). Neither path counts caller witness
+conversion, storage or proofs.
 
 [allocation-counter 0.8.1](https://github.com/fornwall/allocation-counter/tree/97fedeb4fcc7d307461f2b643d6dcf29bc3a5a9e)
 is a test dependency (MIT or Apache-2.0) with no dependencies of its own.
@@ -338,5 +353,21 @@ After checking lengths, scan the whole client message and coins, decoded
 share or result tail before deciding whether to accept it. This removes
 source-level early exits within those scans. It gives no timing guarantee.
 See the [cleanup limits](../../SECURITY.md#cleanup) before considering private use.
+
+### D33: reuse transport scratch before encryption
+
+The [dealer](../../crates/bfv/src/fixture/generation.rs) fills all six
+share limbs before preparing any recipient key. Keep the distribution
+constant in the idle C3 workspace, clear it after the last limb and reuse
+the space for each encryption. `DealerWork` clears the entire allocation
+on all exits. This saves one `6·16384`-word polynomial (768 KiB) without
+changing the draw order or retaining a second share matrix.
+
+The [native limits](../../testing/native-limits.txt) count all 19 Small
+C0 generations and a complete public deal separately. The deal includes
+the 18 generation rows, both distributions, all commitments, 12 local rows,
+216 remote encryptions and cleanup. The caller preallocates tables, keys,
+link records, factors, errors and scratch. The callback checks borrowed
+events without copying them. Count conversion, queues and storage separately.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)
