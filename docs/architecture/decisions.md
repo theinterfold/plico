@@ -234,8 +234,9 @@ route, lane, limb and actual key commitment.
 For diagonal gadget `g`, summing over exactly the same H dealers gives
 `B = −aS + E`, `D0 = −d1·S + gR + E0` and `D2 = aR + gS + E2`.
 Write `F(x,Y) = Σ digitᵢ(x)·Yᵢ`, so `F(x,g) = x`. The evaluator first
-computes `v = F(c₂,B)`, then decomposes `v` again. The added phase is
-`F(v,D0+d1·S) + F(c₂,D2) = c₂S² + R·F(c₂,E) + F(v,E0) + S·F(c₂,E2)`.
+computes `v = F(c₂,B)`, then decomposes `v` again. The D2 fold enters
+`c₁`, so its contribution to the phase is multiplied by `S`. In total,
+`F(v,D0+d1·S) + S·F(c₂,D2) = c₂S² + R·F(c₂,E) + F(v,E0) + S·F(c₂,E2)`.
 Using different summands would invalidate the cancellation. Bind each
 dealer's ordered rows, `r`, C2 roots and deliveries in one manifest.
 The application checks the signatures, proofs and exact signed bytes.
