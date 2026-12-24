@@ -65,6 +65,10 @@ including on validation or worker failure. Callers of `Opening::reserve`
 clear refused inputs. `v1::Commitments::check_aggregates` takes responsibility
 for noise on entry. `CheckedAggregates` clears it on refusal or cancellation
 and transfers it to `Opening` on success. The caller clears the aggregate key.
+After owner and size checks, `Fixture::c0` clears the generated transport
+secret on error or unwinding. Success transfers cleanup to the caller.
+The adapter always clears its own copies, including those made by a failed
+callback. Discard the public key if the operation fails.
 `DealerWork` clears its matrix, factors and errors. Recovery clears the C4
 aggregates and decrypted rows when its callbacks finish. The caller clears
 saved transport secrets, local shares and every staged or persisted copy.
