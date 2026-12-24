@@ -26,6 +26,9 @@ authenticated records, proof adapters and persistence.
 | D18 | Borrow one centered key and prepare `u` once per [row](../../crates/bfv/src/encryption.rs). | All components reuse the factor. The consumer sees complete evidence before scratch is cleared. |
 | D19 | Derive the [partial decryption](../../crates/bfv/src/decryption.rs) and prefix from one signed product per limb. | Quotients can exceed 64 bits. Borrowing the low coefficients from the full share preserves their order without a second buffer. |
 | D20 | Keep [V1 SAFE](#d20-v1-safe) optional in BFV. | Share public permutation parameters across commitments. Arithmetic callers need no field or hash dependencies. |
+| D21 | [Prepare a recipient key](#d21-reuse-a-recipients-public-key) once per distribution. | Each row still needs its own authentication and coins. |
+| D22 | [Keep the scaling carry and start with the smaller prime](#d22-keep-the-exact-message-carry-and-lift-from-the-smaller-prime). | Avoid repeated division and reduction. |
+| D23 | [Borrow checked V1 inputs](#d23-check-v1-inputs-where-they-become-immutable). | Preserve the exact bytes through one authorized opening. |
 
 ### D9: one reciprocal per modulus
 
@@ -95,8 +98,7 @@ checks and transforms the two public components once. Each row still authenticat
 its own label and message and transforms fresh coins. For `k` transport limbs,
 `4nk` additional words save `4k` forward prime transforms per subsequent row.
 The caller can prepare once per distribution to keep one share matrix live.
-Use `encrypt` directly for isolated rows. A checked input cannot authorize a
-second partial decryption: each one consumes its own reserved noise share.
+Use `encrypt` directly for isolated rows.
 
 ### D22: keep the exact message carry and lift from the smaller prime
 
@@ -114,6 +116,7 @@ charge the two aggregate hashes at aggregation and the ciphertext hash and
 byte digest at admission. The owners borrow the exact inputs without copying
 polynomials. A restore repeats the checks. `open_checked` consumes the noise
 owner and asks the caller to confirm current authority and reserve the pair.
-Every opening still computes the full share and its own prefix.
+On success the reservation takes the noise buffer. Until then the checked
+owner clears it on every exit. Each opening computes its own share and prefix.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

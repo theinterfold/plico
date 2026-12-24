@@ -25,7 +25,9 @@ fn with_row(test: impl FnOnce(Transport<'_>, Ring<'_>, Row<'_>)) {
     // s=X, pk0=−X·pk1. The wrapped term has the opposite sign.
     let a = [1, -2, 3, 4, 1, 0, 2, -3];
     let b = [-3, -1, 2, -3, -4, -1, 0, -2];
-    let keys = [b.repeat(2), a.repeat(2)];
+    // Negating both components preserves pk0=−X·pk1. Reading limb zero
+    // twice now changes every coefficient of limb one in both components.
+    let keys = [b, a].map(|v| [v, v.map(|x| -x)].concat());
     let key = keys.each_ref().map(Vec::as_slice);
     let id = ShareId {
         dealer: 2,
@@ -98,8 +100,7 @@ fn check_equations(row: &Row<'_>, w: &Evidence<'_>) {
 #[test]
 fn prepared_key_checks_each_row_and_clears_on_failure() {
     with_row(|tx, _, row| {
-        // Distinct limbs catch swapping components or reusing the first
-        // transformed limb for the second prime, even with the same coins.
+        // −56 fits the second limb (113) but is out of range for the first (97).
         let mut a = row.key[0].to_vec();
         a[15] = -56;
         let row = Row {
@@ -300,11 +301,11 @@ fn one_key_for_twelve_labelled_rows() {
                         ..row
                     };
                     let root = h.share_root(group, 3, id.limb, &message, 4)?;
-                    let fresh = |x: &Row<'_>| {
-                        x.id == id
-                            && h.transport_key(ring, x.key) == Ok(anchor)
-                            && h.share_root(group, 3, x.id.limb, x.message, 4) == Ok(root)
+                    let bound = |x: &Row<'_>| {
+                        x.id == id && h.share_root(group, 3, x.id.limb, x.message, 4) == Ok(root)
                     };
+                    let fresh =
+                        |x: &Row<'_>| bound(x) && h.transport_key(ring, x.key) == Ok(anchor);
                     let capture = |w: Evidence<'_>| {
                         let [a, b] = [&w.ciphertext[..16], &w.ciphertext[16..]]
                             .map(|x| ring.import_coeffs(x).unwrap());
@@ -318,7 +319,6 @@ fn one_key_for_twelve_labelled_rows() {
                         ))
                     };
                     let expected = tx.encrypt(&input, &mut work, fresh, capture)?;
-                    let bound = |x: &Row<'_>| x.id == id && x.message == message;
                     let actual = key.encrypt(session, &input, &mut work, bound, capture)?;
                     assert_eq!(actual, expected);
                 }
