@@ -9,9 +9,10 @@ rules below. Interfold owns each verifier and all durable state.
 
 Resolve `Profile::resolve(cryptoConfigId, "interfold-bfv-v5")`. Secure-16384
 uses six rows, ciphertext and key levels zero, and these `(N,H,T+1)` values:
-Minimum `(3,2,2)`, Micro `(9,5,5)`, Small `(19,14,10)`. Pin the finalized
-ordered N addresses, chain, Interfold contract and E3 ID. Store the exact
-manifest digest with the request: protocol, statement, configuration,
+Minimum `(3,2,2)`, Micro `(9,5,5)`, Small `(19,14,10)`. Pin the chain,
+Interfold contract, E3 ID and all N finalized committee addresses in
+strictly ascending order. Store the manifest digest with the request.
+The manifest covers protocol, statement, configuration,
 committee rules, setup derivation and seeds, codecs, circuit and public
 input layouts, artifact hashes, guest image, program parameters and
 verifier routes (including addresses and code hashes).
@@ -31,11 +32,16 @@ into its high then low 128 bits, each right-aligned in a 32-byte field.
 
 Freeze N C0 slots before C2/C3. Keep gaps, require at least H keys and
 authenticate each row. A dealer's own point is local; an absent recipient
-gets a proof placeholder under the sender's key, never a delivery. Join
-selected senders and recipients at their original positions for C0/C3 and
-C2/C4, including both secret and smudging lanes. The fixture shares one
-view even outside H. A recipient outside H may recover a point; that gives
-no right to open.
+gets a proof placeholder under the sender's key, never a delivery. The
+fixture shares one view even outside H. A recipient outside H may recover
+a point; that gives no right to open.
+
+The [DKG fold][joins] uses two index spaces. For dealer `ids[i]` and
+recipient `ids[j]`, read the dealer's C3 and C2 slots at the original
+recipient ID `ids[j]`. Check C3 against node `j`'s C0. Check each C2 limb
+against sender column `i` of node `j`'s C4, separately for the secret and
+smudging lanes. With `[0,2]`, recipient 2 uses slot 2 and dealer 2 uses
+column 1 in each C4 lane.
 
 ## Row statements
 
@@ -79,11 +85,13 @@ when PK row zero matches.
 
 ## From row zero to release
 
-1. At publication, verify the encryption proof against `row_zero()` and
-   the ciphertext commitment. Verify the application's support and magnitude
-   proof against the **same** `k1`. Reject missing evidence, including a
-   well-formed product presented as fresh. Admit only the intended sender,
-   occurrence, metadata and program.
+1. At publication, verify the [encryption proof][encryption] and check all
+   five returns in order: `ct0_vk_chain` and `ct1_vk_chain` against their
+   pinned deployment anchors, the key commitment against `row_zero()`, the
+   ciphertext commitment against the submitted ciphertext, and `k1` against
+   the application's verified support and magnitude proof. Reject missing
+   evidence, including a well-formed product presented as fresh. Admit only
+   the intended sender, occurrence, metadata and program.
 2. The guest binds all ordered input bytes, selection and bounds. Reject
    changed second reads, excess fan-in or depth, and a third output
    component. Verify the [receipt][vm] for the pinned image and SHA-256
@@ -128,7 +136,15 @@ statements in one slot require preserving both signed payloads for conflict
 resolution. Carry the complete identity and evidence digest through the
 accusation, votes and on-chain resolution. Test that dealer 0's family-12
 rows 0 and 1 coexist and that retrying row 0 leaves row 1 untouched.
-Never deduplicate by family alone.
+
+The [V1 attestation][attestation] for families 11–14 carries `proofInstance`
+even for zero. Votes bind `K(evidence)` and the accusation ID. Start with
+`abi.encodePacked(chainId, e3Id, operator, proofType)` (uint256 integers,
+20-byte address). Append the uint256 instance **only if nonzero** before
+hashing with `K`. The [slashing manager][slashing] always hashes the shorter
+form for replay protection. Preserve each row's evidence and votes, but
+expect `DuplicateEvidence` for a second proposal under the same chain,
+E3, operator and family after the first consumes that key.
 
 Apply the [verdict boundary][verdict]. Check attribution and recover the
 exact bytes first. Only a signed proof rejected by the correct verifier
@@ -141,7 +157,10 @@ For example, changing a family-12 public field while keeping the same primes
 requires a new statement, layout, VK bundle and route. Admit new requests
 only on the approved manifest. A stored old row 3 finishes with its original
 signature, layout and verifier; relaying it into the new job must fail.
-If routes cannot distinguish both versions, drain the old work first.
+The key router takes the first matching parameter set, length and nodes
+fold anchor. If all three are unchanged, appending a route cannot select
+the new verifier. [Each E3 pins its verifiers at request time][request].
+Deploy a new router for new requests or drain old work before switching.
 Fail closed on unknown manifests, wrong images and missing historical
 artifacts. Rollback stops new admission and preserves reservations, sealed
 secrets, original codecs and proof bytes. Never reinterpret an old slot as
@@ -152,21 +171,18 @@ prefix-only codec needs its own version, approval and evidence.
 ## Reproducible scope and release blockers
 
 Both pull-request CI and `bash testing/test.sh full` run the [row check][test]
-in release mode.
-The [public vector][vector] uses Minimum, chain 31337, contract `02` repeated
+in release mode. The [public vector][vector] uses Minimum, chain 31337,
+contract `02` repeated
 20 times, E3 7, addresses `04`, `05`, `06` each repeated 20 times and
-roster `[0,2]`. Both dealers use the public fixture derivation. After the
-view, the dealer lines give ID, document, C2a, C2b and `r`; `accepted` is
-the Plico digest. Each row gives family, index, dealer 0 input, dealer 2
+roster `[0,2]`. The first two lines pin `S` (`session`) and `A` (`parties`)
+from the [V1 domain functions][domains]. The test reconstructs both and
+distinguishes protocol 4 and a same-size replacement roster. Both dealers
+use the public fixture derivation. After the view, the dealer lines give
+ID, document, C2a, C2b and `r`; `accepted` is the Plico digest.
+Each row gives family, index, dealer 0 input, dealer 2
 input and aggregate. The final lines give PK, RLK and envelope commitments,
 then SHA-256 of the entire envelope. The test checks reversed arrival and
-rejects two substitutions. For this request, the [V1 domain functions][domains]
-give the following 32-byte values:
-
-```text
-S 418467b30af57ace0cc116aff8314f26213481fd3041f3008f37bea517fb34f4
-A 1331941941e2bdb6998a5b4676e3adbb9dcc20d884d5b54129886199ff0b7e9a
-```
+rejects two substitutions.
 
 For example, the six fields for dealer 0's family-11 row 0 are the two
 halves of `S`, zero, zero, dealer 0's C2a and the first input on the `B 0`
@@ -183,11 +199,11 @@ the responsible teams. They do not establish that the work is delivered.
 | Interfold owner and tracking | Evidence still required |
 |---|---|
 | Protocol and cryptography [#16](https://github.com/theinterfold/plico/issues/16) | Approve ceremony-separated URS rows, permitted reuse and matching verifiers. No downstream approval ticket identified. New ceremonies stay disabled. |
-| Client and application [#2304][client] | Browser proofs for constants 2 and 3, row-zero and `k1` joins, independent constraint and root checks. A production application ticket is missing. |
+| Client and application [#2304][client] | Browser proofs for constants 2 and 3, both VK chains checked against deployment anchors, row-zero and `k1` joins, independent constraint and root checks. A production application ticket is missing. |
 | Circuit and artifact maintainers [#2214][artifacts] | Versioned profile/committee bundles, hashes, guest image and verified old/new routing, including stale relays and wrong images. A dedicated guest integration ticket is missing. |
-| Node proof jobs [#2222][jobs], recursion [#2223][recursion] | All four families, ordered folds, full Small proof trace, signer-specific deduplication and a withheld early opener. |
+| Node proof jobs [#2222][jobs], recursion [#2223][recursion] | All four families, ordered folds, full Small proof trace, signer-specific deduplication and a withheld early opener. A V2 row jobs and folds ticket is missing. |
 | Node persistence [#2265][storage], [#2623][restart] | Real-store crash, stale restore, competing lease, cancellation, terminal-state and exact replay tests. A V2 reservation ticket is missing. |
-| Protocol and contracts [#2622][conflict] | Distinct row/component IDs in accusations, votes and resolution; exercise all four verdicts. Manifest equivocation alone does not cover row faults. |
+| Protocol and contracts [#2622][conflict] | Distinct row/component IDs in accusations and votes, instance-zero encoding, family-level replay protection and all four verdicts. A V2 row fault and resolution ticket is missing. |
 | Deployment and verifier owners [#2303][deploy] | Pin both routers, computation verifier and deployed image. Supply verified key, guest and opening transactions for the same request and late subset. |
 
 [v1]: https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47
@@ -197,6 +213,11 @@ the responsible teams. They do not establish that the work is delivered.
 [signed]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/events/src/interfold_event/signed_proof.rs
 [rows]: https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/threshold
 [folds]: https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/recursive_aggregation
+[joins]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/recursive_aggregation/dkg_aggregator_v2/src/main.nr#L181-L233
+[encryption]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/threshold/user_data_encryption_chunked/src/main.nr#L7-L16
+[attestation]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/lib/SlashingEvidenceLib.sol#L83-L185
+[slashing]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/slashing/SlashingManager.sol#L642-L650
+[request]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/Interfold.sol#L369-L385
 [pk-router]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/verifiers/bfv/BfvPkVerifierRouter.sol
 [pk]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/verifiers/bfv/BfvPkVerifierV2.sol
 [pk-layout]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/lib/BfvPkV2Layout.sol

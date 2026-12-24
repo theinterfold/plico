@@ -8,6 +8,7 @@ use plico_bfv::{
     v1::{fixture::*, *},
 };
 use sha2::{Digest, Sha256};
+use sha3::Keccak256;
 
 fn hex(bytes: [u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -24,11 +25,56 @@ fn ordered_generation_and_aggregation_bindings() {
         chain: [0; 32],
         contract: [2; 20],
         id: [0; 32],
-        committee: sha3::Keccak256::digest([[4; 20], [5; 20], [6; 20]].concat()).into(),
+        committee: Keccak256::digest([[4; 20], [5; 20], [6; 20]].concat()).into(),
     };
     request.chain[30..].copy_from_slice(&31337u16.to_be_bytes());
     request.id[31] = 7;
     let session = Session::new(profile, request, &[0, 2]).unwrap();
+    let mut expected = include_str!("../../../testing/v1-rows.txt").lines();
+    let mut check = |line: String| assert_eq!(expected.next(), Some(line.as_str()));
+
+    // Interfold ABI words are 32 bytes, including the left-padded address.
+    // Protocol 4 uses the same ring and row commitments but a different session.
+    let proof_session = |protocol| {
+        let word = |x| {
+            let mut bytes = [0; 32];
+            bytes[31] = x;
+            bytes
+        };
+        let mut address = [0; 32];
+        address[12..].copy_from_slice(&request.contract);
+        let words = [
+            Keccak256::digest(b"interfold.lbfv.proof-domain:v1").into(),
+            word(1),
+            word(protocol),
+            request.chain,
+            address,
+            request.id,
+            profile.id(),
+            request.committee,
+            word(1),
+            word(0),
+            word(0),
+        ];
+        hex(Keccak256::digest(words.as_flattened()).into())
+    };
+    check(format!("session {}", proof_session(11)));
+    assert_ne!(proof_session(11), proof_session(4));
+
+    // The set instead packs H and the original IDs in four bytes each.
+    // Using fold positions would hash [0,1] even though dealer 1 is absent.
+    let parties = |ids: &[u8]| {
+        let mut h = Keccak256::new();
+        h.update(Keccak256::digest(b"interfold.lbfv.accepted-party-set:v1"));
+        h.update(u32::try_from(ids.len()).unwrap().to_be_bytes());
+        for &id in ids {
+            h.update(u32::from(id).to_be_bytes());
+        }
+        hex(h.finalize().into())
+    };
+    check(format!("parties {}", parties(session.roster())));
+    assert_ne!(parties(session.roster()), parties(&[0, 1]));
+
     let n = fixtures::degrees().last().unwrap();
     assert_eq!(profile.threshold().degree(), n);
     let h = Commitments::default();
@@ -86,8 +132,6 @@ fn ordered_generation_and_aggregation_bindings() {
             .unwrap();
         dealers.push(record);
     }
-    let mut expected = include_str!("../../../testing/v1-rows.txt").lines();
-    let mut check = |line: String| assert_eq!(expected.next(), Some(line.as_str()));
     check(format!("view {}", hex(view.id())));
     for (id, dealer) in session.roster().iter().zip(dealers.iter().rev()) {
         let [sk, sm, r] = dealer.constants().map(hex);
