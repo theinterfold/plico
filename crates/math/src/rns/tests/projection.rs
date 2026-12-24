@@ -130,6 +130,12 @@ fn digit_rows_cross_the_reduction_boundary() {
 
 #[test]
 fn weighted_digits_reduce_between_groups() {
+    // At the upper bound, 17 copies of (m−1)² need 129 bits. Each term
+    // is 1 mod m. Deferring reduction to term 17 loses 2¹²⁸ ≡ 16 mod m.
+    let modulus = (1_u64 << 62) - 1;
+    let high = [modulus - 1; 17];
+    assert_eq!(evaluate(&m(modulus), &high, &high), 17);
+
     // Every digit of Q−1 is maximal. The unreduced sum of weighted digits
     // for this destination needs 129 bits. Dropping the carry changes it.
     let q: Vec<_> = (1..=256)

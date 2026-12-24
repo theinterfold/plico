@@ -35,6 +35,7 @@ authenticated records, proof adapters and persistence.
 | D27 | [Bound a complete integer result](#d27-bounding-a-complete-integer-result). | Check the expression before reading the ciphertext stream. |
 | D28 | [Freeze public deals](#d28-reproducible-public-deals). | Both keys, both distributions and recovery must refer to the same contributors. |
 | D29 | [Reserve before restore](#d29-reserve-before-restore). | An unfinished attempt can recover the same partial. A completed one can only retransmit. |
+| D30 | [Reuse the four tensor inputs](#d30-reuse-the-four-tensor-inputs). | The fourth buffer can hold the remainder once the three products are written. |
 
 ### D9: one reciprocal per modulus
 
@@ -69,7 +70,8 @@ For degree `n` and coefficient bounds `A,B`, auxiliary primes with product
 `P > 2nAB` distinguish every signed coefficient. For a ciphertext product `X`,
 compute `r = center_Q(tX)` and reconstruct `(tX−r)/Q` modulo `P`. The middle
 component contains two cross terms. `P > tnQ` covers both after rounding.
-Caller-sized tables and five scratch polynomials avoid storing wide numerators.
+Caller-sized tables and [four scratch polynomials](#d30-reuse-the-four-tensor-inputs)
+plus digits avoid storing wide numerators.
 
 ### D20: V1 SAFE
 
@@ -299,5 +301,7 @@ Scale the triangular weights by the inverse prefix once at setup. Each
 digit after the first then takes one dot product including its input
 residue. Reduce after at most eight terms. This keeps the same table
 size and avoids a second modular product per digit per coefficient.
+Splitting weights and digits at the same index gives the inner loop one
+length to check and avoids advancing two independent chunk iterators.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

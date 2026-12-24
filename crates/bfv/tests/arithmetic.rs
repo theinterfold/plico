@@ -311,10 +311,12 @@ fn level_zero_product_rounds_at_the_exact_half_step() {
 #[test]
 #[ignore = "wide products and every rounding boundary"]
 fn full_degree_products_and_midpoints() {
-    for n in degrees() {
-        let qs = primes(n, 53, 7);
+    // Keep the seven-limb sweep and carry through two eight-term blocks
+    // on a short ring. Both projection directions and decode need digit 17.
+    for (n, limbs) in degrees().map(|n| (n, 7)).chain([(64, 17)]) {
+        let qs = primes(n, 53, limbs);
         let mut q = Basis::new(n, &qs);
-        let mut p = Basis::new(n, &primes(n, 62, 7));
+        let mut p = Basis::new(n, &primes(n, 62, limbs));
         let (q, p, t) = (q.transform(), p.transform(), u64::from(u16::MAX));
         let ring = q.ring();
         let mut table = vec![0; CiphertextProduct::table_words(&q, &p).unwrap()];
