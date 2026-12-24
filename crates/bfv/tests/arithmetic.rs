@@ -192,8 +192,10 @@ fn auxiliary_order_and_signed_tensor_at_level_zero() {
         let (pos, neg) = (dense(false), dense(true));
         let f = ring.import_coeffs(&pos).unwrap();
         let g = ring.import_coeffs(&neg).unwrap();
-        for (rhs, sign) in [(&f, 1), (&g, -1)] {
-            op.multiply([&f, &f], [rhs, rhs], &mut out, &mut scratch)
+        // Put −M on each side in turn. Otherwise a canonical lift of
+        // just the first left input can escape the signed checks above.
+        for (lhs, rhs, sign) in [(&f, &f, 1), (&g, &f, -1), (&f, &g, -1)] {
+            op.multiply([lhs, lhs], [rhs, rhs], &mut out, &mut scratch)
                 .unwrap();
             check_dense(&qs, n, t.value(), sign, &out);
             assert!(scratch.iter().all(|&x| x == 0));
