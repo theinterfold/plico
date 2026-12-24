@@ -107,6 +107,58 @@ fn multiplication_sizes_tables_from_both_bases() {
 }
 
 #[test]
+#[cfg(feature = "v1")]
+#[cfg_attr(debug_assertions, ignore = "full-size tensor")]
+fn auxiliary_order_and_signed_tensor_at_level_zero() {
+    let ring = plico_bfv::v1::Profile::Small.threshold();
+    let n = ring.degree();
+    let qs: Vec<_> = ring.moduli().iter().map(|m| m.value()).collect();
+    let mut basis = Basis::new(n, &qs);
+    let q = basis.transform();
+    let mut primes = primes(n, 60, 6);
+    let mut short = Basis::new(n, &primes[..5]);
+    let p = short.transform();
+    let mut table = vec![0; CiphertextProduct::table_words(&q, &p).unwrap()];
+    let t = m(65537);
+    // Five 60-bit primes cannot cover tnQ (over 342 bits). Six do.
+    assert!(matches!(
+        CiphertextProduct::new(&q, &p, &t, &mut table),
+        Err(PolyError::InsufficientWindow)
+    ));
+    let mut plus = vec![0; ring.residue_count()];
+    let mut minus = plus.clone();
+    for (i, &qi) in qs.iter().enumerate() {
+        plus[i * n] = qi / 2;
+        minus[i * n] = qi / 2 + 1;
+    }
+    let a = ring.import_coeffs(&plus).unwrap();
+    let b = ring.import_coeffs(&minus).unwrap();
+    for _ in 0..2 {
+        primes.reverse();
+        let mut aux = Basis::new(n, &primes);
+        let p = aux.transform();
+        let mut table = vec![0; CiphertextProduct::table_words(&q, &p).unwrap()];
+        let op = CiphertextProduct::new(&q, &p, &t, &mut table).unwrap();
+        let mut scratch = vec![7; op.scratch_words()];
+        let mut out = vec![7; 3 * plus.len()];
+        // (M,-M)(-M,M) = (-M²,2M²,-M²), M=(Q−1)/2.
+        // A canonical lift in place of −M adds Q and changes the rounded
+        // product. The tiny signed term ±t/(4Q) decides the middle half tie.
+        op.multiply([&a, &b], [&b, &a], &mut out, &mut scratch)
+            .unwrap();
+        for (i, limb) in out.chunks_exact(n).enumerate() {
+            let qi = i128::from(qs[i % 6]);
+            let rem = qs.iter().fold(1, |x, &v| x * i128::from(v) % (4 * qi));
+            let k = [-1, 2, -1][i / 6];
+            let rounded = (k * 65537 * (rem - 2) + 2 - i128::from(k < 0)).div_euclid(4);
+            assert_eq!(i128::from(limb[0]), rounded.rem_euclid(qi));
+            assert!(limb[1..].iter().all(|&x| x == 0));
+        }
+        assert!(scratch.iter().all(|&x| x == 0));
+    }
+}
+
+#[test]
 #[ignore = "wide products and every rounding boundary"]
 fn full_degree_products_and_midpoints() {
     for n in degrees() {

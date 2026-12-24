@@ -13,6 +13,7 @@ esac
 lints=(-D warnings -F unsafe_code -F clippy::disallowed_methods
        -F clippy::disallowed_types -F clippy::disallowed_macros)
 cargo fmt --all --check
+python3 -I testing/v1-bounds.py < testing/v1-profiles.txt
 cargo check --workspace --locked
 all=(--workspace --locked --all-features)
 cargo clippy "${all[@]}" --all-targets -- "${lints[@]}"

@@ -16,6 +16,12 @@ Plico provides two `no_std` Rust libraries for modular arithmetic and BFV.
   rows, aggregates, ciphertexts and partial decryption prefixes. Construct
   `v1::Commitments::default()` once and reuse it. Only setup needs an allocator.
 
+For existing secure-16384 SS records, resolve the [configuration and
+statement](crates/bfv/src/profile.rs) before accepting an ordered roster.
+[`bind_key`](crates/bfv/src/key.rs) checks the seeded v3 envelope against the
+authenticated publication and retains row zero for reuse. The fixed V1 setup
+is for public compatibility checks only. New ceremonies remain disabled.
+
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of
 coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)
@@ -40,13 +46,14 @@ only to the labelled shares. Auxiliary prime counts depend on the caller's
 choice of transform and available storage.
 
 Applications own parameter selection, authentication, proofs, persistent
-state and wire formats. Keep their interoperability tests with the integration.
+state and the surrounding protocol. Keep their fixtures with the integration.
 See the [decisions](docs/architecture/decisions.md) and
 [invariants](docs/architecture/invariants.md).
 
 ## Checks
 
-Use the [pinned Rust toolchain](rust-toolchain.toml) from the workspace root:
+Use the [pinned Rust toolchain](rust-toolchain.toml) and Python 3 for the
+independent integer bounds check. Run from the workspace root:
 
 ```sh
 bash testing/test.sh       # formatting, check, Clippy, debug and release tests, WASM build

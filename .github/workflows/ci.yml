@@ -18,6 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Preserve existing V1 compatibility checks
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --exit-code --no-renames --diff-filter=MDT "$BASE" -- \
+            'crates/bfv/tests/v1_*.rs' 'testing/v1-*'
       - run: rustup toolchain install --no-self-update
       - run: bash testing/test.sh ${{ github.event_name == 'pull_request' && 'fast' || 'full' }}

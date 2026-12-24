@@ -177,6 +177,41 @@ fn reject_bad_transforms_before_filling_tables() {
 }
 
 #[test]
+fn interpolate_public_samples_in_the_declared_order() {
+    // At n=8 the points are ψ^(1,9,5,13,3,11,7,15). Sampling the
+    // points themselves must recover X, independently of our forward NTT.
+    const PRIME: Modulus = match Modulus::new(17) {
+        Ok(q) => q,
+        Err(_) => panic!(),
+    };
+    let mut table = [0; 8];
+    let basis = [PRIME];
+    let plan = NegacyclicNtt::new(Ring::new(8, &basis).unwrap(), &[3], &mut table).unwrap();
+    let mut x = [3, 14, 5, 12, 10, 7, 11, 6];
+    let saved = x;
+    assert!(matches!(
+        plan.interpolate(&[10], &mut x),
+        Err(OrderMismatch)
+    ));
+    assert!(matches!(
+        plan.interpolate(&[3], &mut x[..7]),
+        Err(WrongLength)
+    ));
+    assert_eq!(x, saved);
+    x[7] = 17;
+    assert!(matches!(
+        plan.interpolate(&[3], &mut x),
+        Err(NonCanonicalResidue)
+    ));
+    assert_eq!(x, [3, 14, 5, 12, 10, 7, 11, 17]);
+    x[7] = 6;
+    assert_eq!(
+        plan.interpolate(&[3], &mut x).unwrap().residues(),
+        [0, 1, 0, 0, 0, 0, 0, 0]
+    );
+}
+
+#[test]
 fn evaluations_and_copies_bind_every_root() {
     let (a, b) = ([17, 97].map(m), [17, 97].map(m));
     let (mut t, mut u) = ([0; 16], [0; 16]);

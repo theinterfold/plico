@@ -48,7 +48,8 @@ pub struct Ring<'r> {
 /// Coefficients in ascending powers of `X` within each limb.
 pub struct Coeff;
 
-/// A borrowed view of canonical residues. Only coefficient form can be imported.
+/// A borrowed view of canonical residues. Public evaluation samples enter
+/// through [`NegacyclicNtt::interpolate`] and leave in coefficient form.
 #[must_use]
 pub struct Poly<'r, Form, Storage> {
     ring: Ring<'r>,
@@ -122,18 +123,22 @@ impl<'r> Ring<'r> {
 
     // Keep this private: callers must not be able to swap the validated slice.
     fn import<S: AsRef<[u64]>>(&self, residues: S) -> Result<Poly<'r, Coeff, S>, PolyError> {
-        let slice = residues.as_ref();
+        self.check(residues.as_ref())?;
+        Ok(Poly {
+            ring: *self,
+            form: Coeff,
+            residues,
+        })
+    }
+
+    fn check(&self, slice: &[u64]) -> Result<(), PolyError> {
         if slice.len() != self.residue_count() {
             return Err(PolyError::WrongLength);
         }
         if self.noncanonical_count(slice) != 0 {
             return Err(PolyError::NonCanonicalResidue);
         }
-        Ok(Poly {
-            ring: *self,
-            form: Coeff,
-            residues,
-        })
+        Ok(())
     }
 
     // Visit every word before revealing the single validity bit. The count
