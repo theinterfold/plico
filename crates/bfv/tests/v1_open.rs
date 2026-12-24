@@ -560,37 +560,31 @@ fn authorized_product_and_late_replacement() {
                     ))),
                     Err(Error::InvalidShare)
                 ));
-                // Keep the requested reservation and sealed bytes intact.
-                // Matching anchors alone cannot authorize different dealer
-                // documents. Check each saved field on both recovery paths.
-                let mut other_member = published;
-                other_member.c4.slot.member = if member == 5 { 6 } else { 5 };
-                let mut other_index = published;
-                other_index.c4.slot.index = 1;
-                let mut other_key = published;
-                other_key.c4.slot.key[0] ^= 1;
-                let mut other_documents = published;
-                other_documents.c4.accepted[0] ^= 1;
-                let mut other_anchor = published;
-                other_anchor.c4.anchors[1].1[0] ^= 1;
-                let mut other_target = published;
-                other_target.output.target[0] ^= 1;
-                for alias in [
-                    other_member,
-                    other_index,
-                    other_key,
-                    other_documents,
-                    other_anchor,
-                    other_target,
-                    Reservation {
-                        receipt: [8; 32],
-                        ..published
-                    },
-                    Reservation {
-                        version: 0,
-                        ..published
-                    },
-                ] {
+                // Change one saved field at a time, keeping the request and
+                // sealed bytes intact. Even a matching reservation ID can
+                // hide a stale role or an output inconsistent with its target.
+                let changes: &[fn(&mut Reservation)] = &[
+                    |r| r.c4.slot.member = if r.c4.slot.member == 5 { 6 } else { 5 },
+                    |r| r.c4.slot.index = 1,
+                    |r| r.c4.slot.key[0] ^= 1,
+                    |r| r.c4.accepted[0] ^= 1,
+                    |r| r.c4.anchors[0].0 = Sharing::Noise(0),
+                    |r| r.c4.anchors[0].1[0] ^= 1,
+                    |r| r.c4.anchors[1].0 = Sharing::Key,
+                    |r| r.c4.anchors[1].0 = Sharing::Noise(1),
+                    |r| r.c4.anchors[1].1[0] ^= 1,
+                    |r| r.output.key[0] ^= 1,
+                    |r| r.output.target[0] ^= 1,
+                    |r| r.output.digest[0] ^= 1,
+                    |r| r.output.commitment[0] ^= 1,
+                    |r| r.output.width += 1,
+                    |r| r.receipt[0] ^= 1,
+                    |r| r.version = 0,
+                ];
+                for change in changes {
+                    let mut alias = published;
+                    change(&mut alias);
+                    assert_ne!(alias, published);
                     for history in [
                         History::Reserved(alias),
                         History::Published(alias, saved, bytes),
