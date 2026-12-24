@@ -57,12 +57,15 @@ fn frozen_deal_uses_one_source_for_every_draw() {
         })
         .collect::<Vec<_>>();
     let view = f.freeze(&recipients).unwrap();
+    let missing = [recipients[0], None, recipients[2]];
+    let gap = f.freeze(&missing).unwrap();
     let pinned = view.id();
     let mut links = vec![Link::default(); view.links()];
     let mut factors = vec![0; 3 * N];
     let mut errors = vec![0; 2 * N];
-    // One simulated grant. Neither a stale view nor short input may use
-    // the grant, and requesting a second contribution must fail.
+    // Preserve the original index. A gap at 1 leaves dealer 2 eligible,
+    // but neither the gap nor an index beyond the committee can deal.
+    // No failed precondition may spend the single grant.
     let mut stale = pinned;
     stale[0] ^= 1;
     let mut streams = BTreeMap::new();
@@ -85,29 +88,38 @@ fn frozen_deal_uses_one_source_for_every_draw() {
         draw(id, out)
     });
     let mut acquire = |v, d| {
-        assert_eq!((v, d), (pinned, 0));
+        assert_eq!((v, d), (pinned, 2));
         source.take().ok_or(Error::Unavailable)
     };
     let size = (18 * W + 24 * 4 * N) * 8;
     let mut bytes = Vec::with_capacity(size);
-    for (pin, len, expected) in [
-        (stale, view.links(), Err(Error::InvalidContext)),
-        (pinned, view.links() - 1, Err(PolyError::WrongLength.into())),
-        (pinned, view.links(), Ok(())),
-        (pinned, view.links(), Err(Error::Unavailable)),
+    let len = view.links();
+    for (active, pin, dealer, count, expected) in [
+        (&view, stale, 2, len, Err(Error::InvalidContext)),
+        (&gap, gap.id(), 1, len, Err(Error::InvalidMembers)),
+        (&view, pinned, 3, len, Err(Error::InvalidMembers)),
+        (
+            &view,
+            pinned,
+            2,
+            len - 1,
+            Err(PolyError::WrongLength.into()),
+        ),
+        (&view, pinned, 2, len, Ok(())),
+        (&view, pinned, 2, len, Err(Error::Unavailable)),
     ] {
         words.fill(91);
         factors.fill(92);
         errors.fill(93);
-        let result = view.deal(
+        let result = active.deal(
             pin,
-            0,
+            dealer,
             DealerWork {
                 words: &mut words,
                 factors: &mut factors,
                 errors: &mut errors,
             },
-            &mut links[..len],
+            &mut links[..count],
             &mut acquire,
             |event| {
                 assert!(expected.is_ok());
@@ -124,8 +136,8 @@ fn frozen_deal_uses_one_source_for_every_draw() {
         );
         assert_eq!(
             result.map(|c| {
-                // Same complete Minimum manifest as the pinned public replay.
-                let hex = "db073cefe441a6817fb7e4b1ee731c4bf659baaec8e82357e54e2c20b3eb0c9d";
+                // Dealer 2's complete Minimum manifest from v1_deal.
+                let hex = "2d0e0c708318d7d5156fef13c6e9acd48d7e272dc5b9ae0fcf95d97a5556def9";
                 let document = c.document();
                 assert_eq!(
                     document,

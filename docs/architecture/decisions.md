@@ -235,6 +235,10 @@ Self stays local. A missing destination uses the dealer's key
 for a proof-only placeholder. The C3 label also includes the destination,
 route, lane, limb and actual key commitment.
 
+Keep draw acquisition private so tests can refuse a second grant or
+interrupt a deal without exposing a live randomness interface. Check
+the view, dealer and storage before acquiring the source.
+
 For diagonal gadget `g`, summing over exactly the same H dealers gives
 `B = −aS + E`, `D0 = −d1·S + gR + E0` and `D2 = aR + gS + E2`.
 Write `F(x,Y) = Σ digitᵢ(x)·Yᵢ`, so `F(x,g) = x`. The evaluator first
