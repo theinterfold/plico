@@ -490,23 +490,6 @@ fn authorized_product_and_late_replacement() {
                         Err(Error::Unavailable)
                     ));
                     let saved = interrupted.unwrap().reservation;
-                    // A second receipt, older binary or incomplete write never
-                    // allows a new attempt to take over the saved reservation.
-                    for alias in [
-                        Reservation {
-                            receipt: [8; 32],
-                            ..saved
-                        },
-                        Reservation {
-                            version: 0,
-                            ..saved
-                        },
-                    ] {
-                        assert!(matches!(
-                            auth.reserve(record, eligible, &pair, |_| Ok(History::Reserved(alias))),
-                            Err(Error::InvalidContext)
-                        ));
-                    }
                     assert!(lost.iter().all(|&x| x == 0));
                     assert!(scratch.iter().all(|&x| x == 0));
                     // Recovered history must still name this precise target and
@@ -577,16 +560,38 @@ fn authorized_product_and_late_replacement() {
                     ))),
                     Err(Error::InvalidShare)
                 ));
-                let stale = Reservation {
-                    version: 0,
-                    ..published
-                };
-                assert!(
-                    auth.reserve(record, eligible, &pair, |_| Ok(History::Published(
-                        stale, saved, bytes
-                    )))
-                    .is_err()
-                );
+                // One target cannot move to another slot, even if the anchors
+                // match and the store returns intact bytes. Change one field
+                // of the saved history at a time, before and after publication.
+                let mut other_member = published;
+                other_member.c4.slot.member = if member == 5 { 6 } else { 5 };
+                let mut other_index = published;
+                other_index.c4.slot.index = 1;
+                let mut other_key = published;
+                other_key.c4.slot.key[0] ^= 1;
+                for alias in [
+                    other_member,
+                    other_index,
+                    other_key,
+                    Reservation {
+                        receipt: [8; 32],
+                        ..published
+                    },
+                    Reservation {
+                        version: 0,
+                        ..published
+                    },
+                ] {
+                    for history in [
+                        History::Reserved(alias),
+                        History::Published(alias, saved, bytes),
+                    ] {
+                        assert!(matches!(
+                            auth.reserve(record, eligible, &pair, |_| Ok(history)),
+                            Err(Error::InvalidContext)
+                        ));
+                    }
+                }
                 statements.push(statement);
                 values.push(words);
             }
