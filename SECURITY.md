@@ -37,12 +37,18 @@ guarantee. Arithmetic checks alone cannot authorize an encryption or opening.
   The V1 seeds are fixed across ceremonies. No new setup, dealer restart or
   private operation is authorized by reading them. Retain the original
   publication for exact replay. Missing history must stop a retry.
+- `v1::fixture` has no private randomness. Anyone can derive its keys, masks,
+  transport coins and noise. Authenticate each C0 owner and commitment,
+  persist the frozen view before dealing, and verify each complete signed
+  contribution against its manifest. Discard staged events on failure.
+  A recipient who received every share can hold a point even after exclusion.
+  Small can have 19 such holders. Only eligible roster members may open.
 - Supply fresh client coins even for identical messages. Clear the coins,
   plaintext and witness copies in the adapter. Authenticate the program,
   selection, metadata, both verifier chains, input constraints and exact count.
   Cap the size of every entry and supply the complete bytes even for
-  rejected occurrences. `Run::admit` trusts the caller's verification result. A guest execution
-  alone cannot establish that the ciphertexts are fresh or bounded.
+  rejected occurrences. `Run::admit` trusts the caller's verification result.
+  Guest execution alone cannot establish that ciphertexts are fresh or bounded.
 
 ## Cleanup
 
@@ -53,6 +59,9 @@ including on validation or worker failure. Callers of `Opening::reserve`
 clear refused inputs. `v1::Commitments::check_aggregates` takes responsibility
 for noise on entry. `CheckedAggregates` clears it on refusal or cancellation
 and transfers it to `Opening` on success. The caller clears the aggregate key.
+`DealerWork` clears its matrix, factors and errors. Recovery clears the C4
+aggregates and decrypted rows when its callbacks finish. The caller clears
+saved transport secrets, local shares and every staged or persisted copy.
 
 Temporary scopes clear admitted scratch, including unused tails, on return,
 error or Rust unwinding. This includes conversion bytes, products and their

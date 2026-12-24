@@ -22,6 +22,11 @@ statement](crates/bfv/src/profile.rs) before accepting an ordered roster.
 authenticated publication and retains row zero for reuse. The fixed V1 setup
 is for public compatibility checks only. New ceremonies remain disabled.
 
+[`v1::fixture`](crates/bfv/src/fixture.rs) replays a **public** deal from
+versioned labels. Freeze all recipient positions before generating paired
+key rows. Use one authenticated roster for aggregation and recipient recovery.
+Every sample, including each secret, can be recomputed by anyone.
+
 [`Client`](crates/bfv/src/client.rs) encrypts an ascending plaintext and
 lends its optional witness during that same call. [`Program`](crates/bfv/src/evaluation.rs)
 checks integer bounds for sums followed by products. Inspect the ordered
