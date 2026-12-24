@@ -338,7 +338,12 @@ fn row_zero_to_a_conditional_product() {
     let skipped = program(&rules, 1, &[]).validate().unwrap();
     let mut large = vec![0; Ciphertext::BYTES + 1];
     let mut earlier = None;
-    for length in [0, Ciphertext::BYTES, Ciphertext::BYTES + 1] {
+    for (length, bad_residue) in [
+        (0, false),
+        (Ciphertext::BYTES, false),
+        (Ciphertext::BYTES, true),
+        (Ciphertext::BYTES + 1, false),
+    ] {
         let run = skipped
             .inspect(
                 &hashes,
@@ -349,6 +354,11 @@ fn row_zero_to_a_conditional_product() {
                 |i, dst| {
                     if i == 0 {
                         read(0, &mut dst[..Ciphertext::BYTES])
+                    } else if bad_residue {
+                        // Keep the frame intact but set the first 53 bits to ones.
+                        read(1, &mut dst[..length])?;
+                        dst[14..21].fill(0xff);
+                        Ok(length)
                     } else {
                         dst.fill(1);
                         Ok(length)
@@ -370,6 +380,13 @@ fn row_zero_to_a_conditional_product() {
             .unwrap();
         assert!(admission.matches(&result));
         assert_eq!(result.output, signals[0].ciphertext);
+        if length == 0 {
+            // Independent Keccak transcript, including the two different tags.
+            assert_eq!(
+                result.root,
+                seeded::digest("1e0b21767d5a02004518b01cd7b7a4338f9454ec85efb540e9cd934c3e3d4b53")
+            );
+        }
         assert_ne!(earlier, Some(result.root));
         earlier = Some(result.root);
     }
@@ -382,6 +399,23 @@ fn row_zero_to_a_conditional_product() {
                 &mut work,
                 &mut large,
                 |_, _| Ok(0)
+            )
+            .is_err()
+    );
+    // A truncated unselected entry has no trustworthy exact-byte digest.
+    assert!(
+        skipped
+            .inspect(
+                &hashes,
+                &key,
+                &mut recorded[..2],
+                &mut work,
+                &mut large,
+                |i, dst| if i == 0 {
+                    read(0, &mut dst[..Ciphertext::BYTES])
+                } else {
+                    Ok(dst.len() + 1)
+                }
             )
             .is_err()
     );
@@ -400,9 +434,21 @@ fn row_zero_to_a_conditional_product() {
             read,
         )
         .unwrap();
-    evaluator
+    let nested = evaluator
         .evaluate(&run, &mut scratch, &mut buffer, read)
         .unwrap();
+    // The small plaintext alone would miss a dropped second key switch.
+    assert_eq!(
+        nested.output,
+        Ciphertext {
+            digest: seeded::digest(
+                "f4d9cb54b9fa5fc97b45e68472ba910ea16b838b1a48757269ec29113d0ee5bf"
+            ),
+            commitment: seeded::digest(
+                "0e99bc19dfd7c200ef237884c785484743661cdc758cb1b20c56cb2a1beb7682"
+            ),
+        }
+    );
     hashes.inspect(&buffer, &mut work).unwrap();
     decode(
         &ring.import_coeffs(&work[..w]).unwrap(),
