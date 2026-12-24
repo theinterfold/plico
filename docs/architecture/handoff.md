@@ -146,6 +146,12 @@ form for replay protection. Preserve each row's evidence and votes, but
 expect `DuplicateEvidence` for a second proposal under the same chain,
 E3, operator and family after the first consumes that key.
 
+If the signed circuit matches its family but a required row or component
+index is missing or out of range, [V1 accuses under instance zero][invalid].
+This shares row zero's accusation ID. Keep the failed bytes distinct and
+never admit them as row zero. The contract rejects instances ≥6 for
+families 11–13 and ≥12 for family 14.
+
 Apply the [verdict boundary][verdict]. Check attribution and recover the
 exact bytes first. Only a signed proof rejected by the correct verifier
 supports a proof-failure accusation. A valid proof over different data is
@@ -215,7 +221,8 @@ the responsible teams. They do not establish that the work is delivered.
 [folds]: https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/recursive_aggregation
 [joins]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/recursive_aggregation/dkg_aggregator_v2/src/main.nr#L181-L233
 [encryption]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/circuits/bin/lbfv/threshold/user_data_encryption_chunked/src/main.nr#L7-L16
-[attestation]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/lib/SlashingEvidenceLib.sol#L83-L185
+[attestation]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/lib/SlashingEvidenceLib.sol#L59-L185
+[invalid]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/orchestration/slashing/src/accusation_voting/transitions/initiate_accusation.rs#L24-L56
 [slashing]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/slashing/SlashingManager.sol#L642-L650
 [request]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/Interfold.sol#L369-L385
 [pk-router]: https://github.com/theinterfold/interfold/blob/08b4dab28fce641dfdf7fe140f335a13436f7c47/packages/interfold-contracts/contracts/verifiers/bfv/BfvPkVerifierRouter.sol
