@@ -42,6 +42,8 @@ fn reject_aliases_and_wrong_setup_before_retaining_a_key() {
     reject(&bytes[..bytes.len() - 1]);
     bytes.push(0);
     reject(&bytes);
+    // Framing and duplicate rows must fail before hashing clears its work.
+    assert!(work.iter().all(|&x| x == 2));
     assert!(out.iter().all(|&x| x == 1));
 }
 

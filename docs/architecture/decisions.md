@@ -74,8 +74,8 @@ The [V1 bindings](../../crates/bfv/src/commitments.rs) adapt the [witness](https
 and [SAFE](https://github.com/theinterfold/interfold/tree/08b4dab28fce641dfdf7fe140f335a13436f7c47/crates/safe).
 `sha3` derives Keccak tags. `ark-bn254` and `ark-ff` supply the same scalar
 arithmetic as the reference. `zeroize` guards stored words. The [locked](../../Cargo.lock)
-normal and build graph grows from two external packages to 49 on Apple ARM
-and 47 on browser WASM. The default graph stays unchanged.
+normal and build graph with D26 includes 50 external packages on Apple ARM
+and 48 on browser WASM. The default graph stays at two.
 
 [fast-poseidon2](https://github.com/TypiCal25/fast-poseidon2/tree/01c62c346616e5eb3be6f9b74e1e5eea223c20be)
 supplies the BN254 width-four permutation and constants with `std` disabled.

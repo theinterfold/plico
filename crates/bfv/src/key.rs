@@ -129,6 +129,23 @@ pub(super) fn unpack(bytes: &[u8], out: &mut [u64]) {
     }
 }
 
+#[test]
+fn unpack_all_eight_offsets() {
+    // Step by 53 bits through each possible starting offset. With bits
+    // 0 and 52 set, a short window, wrong mask or missing shift loses data.
+    let expected: [u64; 8] = core::array::from_fn(|i| (1 << 52) + 2 * i as u64 + 1);
+    let mut bytes = [0; 53];
+    for (i, &x) in expected.iter().enumerate() {
+        for j in 0..53 {
+            let bit = 53 * i + j;
+            bytes[bit / 8] |= ((x >> j & 1) as u8) << (bit % 8);
+        }
+    }
+    let mut decoded = [0; 8];
+    unpack(&bytes, &mut decoded);
+    assert_eq!(decoded, expected);
+}
+
 impl Commitments {
     /// Check the entire V1 seeded envelope before returning either key.
     /// Supply exactly `2 * Setup::WORDS` retained public words and at least
