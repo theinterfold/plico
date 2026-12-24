@@ -4,59 +4,16 @@
 use plico_bfv::{
     Error,
     v1::{
-        Commitments, EnvelopeCommitment, Family, Profile, Publication, Request, RowCommitment,
-        Session, Setup,
+        Commitments, EnvelopeCommitment, Family, Profile, Publication, RowCommitment, Session,
+        Setup,
     },
 };
 use plico_math::rns::PolyError;
 use sha2::{Digest, Sha256};
 
-fn digest(hex: &str) -> [u8; 32] {
-    core::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-}
-
-fn publication() -> Publication<'static> {
-    let request = Request {
-        chain: [1; 32],
-        contract: [2; 20],
-        id: [3; 32],
-        committee: [4; 32],
-    };
-    Publication {
-        session: Session::new(Profile::Minimum, request, &[0, 2]).unwrap(),
-        envelope: EnvelopeCommitment(digest(
-            "028aaa3ebe1cfaad64fe91cca0cf087f37490f980fa9be103c882a52ea33130d",
-        )),
-    }
-}
-
-// Generate distinct monomials. Each wire row has 6 × 16,384 little-endian
-// 53-bit coefficients, even though its representation tag is NTT-Shoup.
-fn envelope() -> Vec<u8> {
-    let mut bytes = b"IFLBFVKE\x00\x03\x00\x00\x00\x00\x00\xb2\xe1\x4a".to_vec();
-    for family in 0..3 {
-        if family != 2 {
-            bytes.push(if family == 0 { 10 } else { 18 });
-            bytes.extend_from_slice(b"\xf6\xc0\xee\x01");
-        }
-        for i in 0..6 {
-            bytes.push(if family == 2 { 26 } else { 10 });
-            bytes.extend_from_slice(b"\x8a\xe0\x27\x08\x03\x10\x80\x80\x01\x1a\x80\xe0\x27");
-            let start = bytes.len();
-            bytes.resize(start + 651264, 0);
-            bytes[start] = 1 + family * 6 + i;
-        }
-        if family != 2 {
-            bytes.extend_from_slice(&[26, 32]);
-            bytes.extend_from_slice(if family == 0 {
-                &Setup::URS
-            } else {
-                &Setup::CRS
-            });
-        }
-    }
-    bytes
-}
+#[path = "../../../testing/seeded.rs"]
+mod seeded;
+use seeded::{digest, envelope, publication, request};
 
 #[test]
 fn reject_aliases_and_wrong_setup_before_retaining_a_key() {
@@ -66,37 +23,25 @@ fn reject_aliases_and_wrong_setup_before_retaining_a_key() {
     let mut bytes = envelope();
     let mut out = vec![1; 2 * Setup::WORDS];
     let mut work = vec![2; Setup::WORDS];
+    let mut reject = |bytes: &[u8]| {
+        assert!(
+            h.bind_key(publication(), &setup, bytes, &mut out, &mut work)
+                .is_err()
+        )
+    };
     bytes.copy_within(23..651301, 651301);
-    assert!(
-        h.bind_key(publication(), &setup, &bytes, &mut out, &mut work)
-            .is_err()
-    );
-    bytes[651301 + 14] = 2;
+    reject(&bytes);
+    bytes = envelope();
     // Magic, schema, PK length, RLK length, key-switch order, nested length,
     // row order, representation, degree, data size, URS and CRS respectively.
     for i in [0, 9, 13, 17, 18, 19, 23, 28, 30, 34, 3907693, 7815400] {
         bytes[i] ^= 1;
-        assert!(
-            h.bind_key(publication(), &setup, &bytes, &mut out, &mut work)
-                .is_err()
-        );
+        reject(&bytes);
         bytes[i] ^= 1;
     }
-    assert!(
-        h.bind_key(
-            publication(),
-            &setup,
-            &bytes[..bytes.len() - 1],
-            &mut out,
-            &mut work
-        )
-        .is_err()
-    );
+    reject(&bytes[..bytes.len() - 1]);
     bytes.push(0);
-    assert!(
-        h.bind_key(publication(), &setup, &bytes, &mut out, &mut work)
-            .is_err()
-    );
+    reject(&bytes);
     assert!(out.iter().all(|&x| x == 1));
 }
 
@@ -188,20 +133,22 @@ fn bind_both_families_and_link_the_first_row() {
     assert_eq!(
         key.families(),
         (
-            digest("1cb2ccfc51f44daf10144c4e1b8f56bd2b1150e1bc3d70fa4afd3a38b18cbeed"),
-            digest("0f8d3145d28544db3e2a71cb0e8e27cb297e50f9530e172db5ae49bf171cf864")
+            digest("115c4c0ea72e39feea7ee9540e26040571dc1bc9184f96029cb5a0ca4a7e3375"),
+            digest("12d77faf9090175e2b9016c40dc444987e831c26f85d988522a30c5cdab8d628")
         )
     );
     let ([b, a], row) = key.row_zero();
     assert_eq!(
         row,
         RowCommitment(digest(
-            "01498b1cdd5372e0ff0e46b0a1dd2cd3cff92a4a7d6d0b1f7e30a26e032e4db3"
+            "0dd9b66c2014350825aa49136af62315353537b2e27432a39765e1bed1f8b30b"
         ))
     );
     assert_eq!(row, key.rows()[0]);
-    assert_eq!(b[0], 13);
-    assert!(b[1..].iter().all(|&x| x == 0));
+    for limb in b.chunks_exact(16384) {
+        assert_eq!(limb[0], 13);
+        assert!(limb[1..].iter().all(|&x| x == 0));
+    }
     assert_eq!(
         a,
         setup
@@ -218,16 +165,6 @@ fn bind_both_families_and_link_the_first_row() {
         .is_err()
     );
     let mut changed = publication();
-    changed.session = Session::new(
-        Profile::Minimum,
-        Request {
-            chain: [1; 32],
-            contract: [2; 20],
-            id: [3; 32],
-            committee: [4; 32],
-        },
-        &[0, 1],
-    )
-    .unwrap();
+    changed.session = Session::new(Profile::Minimum, request(), &[0, 1]).unwrap();
     assert!(key.check(changed).is_err());
 }
