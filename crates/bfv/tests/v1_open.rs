@@ -1,0 +1,594 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+#![cfg(feature = "v1")]
+
+#[path = "../../../testing/fixtures.rs"]
+mod fixtures;
+#[path = "../../../testing/seeded.rs"]
+mod seeded;
+
+use plico_bfv::{
+    Error,
+    opening::Slot,
+    sharing::{Committee, Member, Share, Sharing},
+    v1::{release::*, *},
+};
+use plico_math::rns::Ring;
+
+const ROSTER: [u8; 14] = [0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13, 14, 16, 18];
+
+#[test]
+fn all_late_small_quorums_recover_the_intercept() {
+    // Applying the weights to the monomials 1,x,...,x⁹ tests every
+    // degree-nine sharing in each field. Using ranks in the accepted set
+    // instead of the original coordinates fails on non-prefix subsets.
+    let ring = Ring::new(16, Profile::Small.threshold().moduli()).unwrap();
+    let coords = core::array::from_fn::<_, 19, _>(|i| i as u8 + 1);
+    let committee = Committee::new(ring, &coords, 14, 10).unwrap();
+    let rows = ROSTER.map(|m| {
+        let mut row = [0; 96];
+        for limb in row.chunks_exact_mut(16) {
+            limb[0] = 1;
+            for j in 1..10 {
+                limb[j] = limb[j - 1] * u64::from(m + 1); // 19⁹ < every qᵢ
+            }
+        }
+        row
+    });
+    let mut total = 0;
+    for mask in (0u16..1 << 14).filter(|m| m.count_ones() == 10) {
+        let mut selected = (0..14).filter(|i| (mask >> i) & 1 == 1);
+        let indices = core::array::from_fn::<_, 10, _>(|_| selected.next().unwrap());
+        let members = indices.map(|i| Member {
+            id: ROSTER[i],
+            anchor: [0; 32],
+        });
+        let shares = indices.map(|i| Share {
+            id: ROSTER[i],
+            values: ring.import_coeffs(&rows[i]).unwrap(),
+        });
+        let mut phase = [0; 96];
+        committee
+            .select(&ROSTER, &members, &mut [0; 60])
+            .unwrap()
+            .recover(&shares, &mut phase, |_, _| true)
+            .unwrap();
+        assert_eq!(phase, core::array::from_fn(|i| u64::from(i % 16 == 0)));
+        total += 1;
+    }
+    assert_eq!(total, 1001);
+}
+
+#[test]
+fn retry_requires_the_complete_stored_publication() {
+    // The randomized proof and signature are in the publication too. Even a
+    // valid prefix, a different dealer or an unknown version must stop replay.
+    let bytes = b"key rows, shares, proof and signature";
+    let document = [8; 32];
+    let saved = Stored::bind(document, bytes).unwrap();
+    assert_eq!(saved.replay(document, bytes).unwrap(), bytes);
+    assert!(saved.replay(document, &bytes[..bytes.len() - 1]).is_err());
+    assert!(saved.replay([9; 32], bytes).is_err());
+    assert!(
+        Stored {
+            version: 0,
+            ..saved
+        }
+        .replay(document, bytes)
+        .is_err()
+    );
+    assert!(Stored::bind(document, &[]).is_err());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "secure-16384 opening")]
+fn authorized_product_and_late_replacement() {
+    // Public, synthetic zero intercept. Every share below is linear in
+    // the original coordinate. Using roster positions changes the constant.
+    let profile = Profile::Small;
+    let roster = ROSTER;
+    let publication = Publication {
+        session: Session::new(profile, seeded::request(), &roster).unwrap(),
+        ..seeded::publication()
+    };
+    let ring = profile.threshold();
+    let (n, w) = (fixtures::degrees().last().unwrap(), Setup::WORDS);
+    let h = Commitments::default();
+    let mut table = vec![0; w];
+    let setup = Setup::new(&mut table).unwrap();
+    let mut pair = fixtures::Basis::new(n, &fixtures::primes(n, 60, 2));
+    let pair = pair.transform();
+    let bytes = seeded::envelope();
+    let mut retained = vec![0; 2 * w];
+    let mut work = vec![0; 2 * w];
+    let key = h
+        .bind_key(publication, &setup, &bytes, &mut retained, &mut work)
+        .unwrap();
+    let mut aux = fixtures::Basis::new(n, &fixtures::primes(n, 60, 6));
+    let aux = aux.transform();
+    let mut tab = vec![0; setup.product_table_words(&aux).unwrap()];
+    let eval = setup.evaluator(&aux, &mut tab).unwrap();
+    let client = Client::new(&h, &key, &pair).unwrap();
+    let mut inputs = vec![vec![0; Ciphertext::BYTES]; 2];
+    let mut signals = Vec::new();
+    let mut scratch = vec![0; client.scratch_words(false)];
+    for (i, dst) in inputs.iter_mut().enumerate() {
+        let mut u = vec![0; n];
+        u[i] = 1;
+        let coins = Coins {
+            u: &u,
+            e0: &vec![i as i128; n],
+            e1: &vec![1 - i as i8; n],
+        };
+        signals.push(
+            client
+                .encrypt(&[2 + i as u64], coins, dst, &mut scratch, None)
+                .unwrap(),
+        );
+    }
+    let rules = [0, 1].map(|i| Occurrence {
+        group: Some(i),
+        metadata: [i; 32],
+        bounds: Bounds {
+            width: 1,
+            maximum: 3,
+        },
+    });
+    let program = Program {
+        image: [1; 32],
+        parameters: [2; 32],
+        verifiers: [[3; 32], [4; 32]],
+        inputs: &rules,
+        sums: 2,
+        products: &[[0, 1]],
+    };
+    let plan = program.validate().unwrap();
+    let mut records = [Ciphertext::default(); 2];
+    let mut buffer = vec![0; Ciphertext::BYTES];
+    let read = |i: usize, dst: &mut [u8]| {
+        dst.copy_from_slice(&inputs[i]);
+        Ok(dst.len())
+    };
+    let run = plan
+        .inspect(&h, &key, &mut records, &mut work, &mut buffer, read)
+        .unwrap();
+    let admission = run
+        .admit(|i| {
+            Ok(ProofInput {
+                publication,
+                index: i,
+                occurrence: rules[i],
+                image: program.image,
+                parameters: program.parameters,
+                verifiers: program.verifiers,
+                signals: signals[i],
+                constrained: signals[i].k1,
+            })
+        })
+        .unwrap();
+    let mut scratch = vec![0; eval.scratch_words(&plan).unwrap()];
+    let result = eval
+        .evaluate(&run, &mut scratch, &mut buffer, read)
+        .unwrap();
+    let release = Release {
+        publication,
+        result,
+        accepted: [5; 32],
+        domain: [6; 32],
+        position: 0,
+        receipt: [7; 32],
+    };
+    // A verified receipt for some other root is not the application verdict.
+    // Even another canonical same-key input fails before a reservation.
+    for claimed in [
+        Release {
+            result: ResultBinding {
+                root: [0; 32],
+                ..result
+            },
+            ..release
+        },
+        Release {
+            result: ResultBinding {
+                output: signals[0].ciphertext,
+                ..result
+            },
+            ..release
+        },
+        Release {
+            position: 1,
+            ..release
+        },
+        Release {
+            receipt: [9; 32],
+            ..release
+        },
+        Release {
+            domain: [9; 32],
+            ..release
+        },
+        Release {
+            accepted: [9; 32],
+            ..release
+        },
+    ] {
+        assert!(
+            run.with_authorized::<()>(
+                &admission,
+                release,
+                &buffer,
+                &mut work,
+                || Ok(claimed),
+                |_| panic!()
+            )
+            .is_err()
+        );
+    }
+    assert!(matches!(
+        run.with_authorized::<()>(
+            &admission,
+            release,
+            &buffer,
+            &mut work,
+            || Err(Error::VerifierFailure),
+            |_| panic!()
+        ),
+        Err(Error::VerifierFailure)
+    ));
+    assert!(
+        run.with_authorized::<()>(
+            &admission,
+            release,
+            &inputs[0],
+            &mut work,
+            || Ok(release),
+            |_| panic!()
+        )
+        .is_err()
+    );
+    // Both sides agree on the byte digest, but the commitment came from a
+    // different pair. An equality check on the verified record alone passes.
+    let mut misbound = release;
+    misbound.result.output.commitment = signals[0].ciphertext.commitment;
+    assert!(matches!(
+        run.with_authorized::<()>(
+            &admission,
+            misbound,
+            &buffer,
+            &mut work,
+            || Ok(misbound),
+            |_| panic!()
+        ),
+        Err(Error::InvalidShare)
+    ));
+    run.with_authorized(
+        &admission,
+        release,
+        &buffer,
+        &mut work,
+        || Ok(release),
+        |auth| {
+            let eligible = &roster[1..]; // party zero was expelled
+            let chosen = &roster[4..]; // withhold three more, including the earliest responder
+            let mut statements = Vec::new();
+            let mut values = Vec::new();
+            for &member in chosen {
+                let mut interrupted = None;
+                let x = u64::from(member) + 1;
+                let key = vec![x; w];
+                let key = ring.import_coeffs(&key)?;
+                let mut noise = vec![2 * x; w];
+                let anchors = [
+                    (Sharing::Key, h.aggregate(&key)?),
+                    (
+                        Sharing::Noise(0),
+                        h.aggregate(&ring.import_coeffs(&noise)?)?,
+                    ),
+                ];
+                let slot = Slot {
+                    member,
+                    key: publication.key_id(),
+                    index: 0,
+                };
+                let record = C4 {
+                    slot,
+                    accepted: release.accepted,
+                    anchors,
+                };
+                if statements.is_empty() {
+                    // A second manifest for the same published key cannot
+                    // change the slot namespace or authorize a different C4.
+                    let mut unrelated = record;
+                    unrelated.accepted[0] ^= 1;
+                    assert!(matches!(
+                        auth.reserve(unrelated, eligible, &pair, |_| panic!()),
+                        Err(Error::InvalidContext)
+                    ));
+                    for bad in [
+                        Slot { member: 1, ..slot },
+                        Slot { member: 0, ..slot },
+                        Slot { index: 1, ..slot },
+                        Slot {
+                            key: [0; 32],
+                            ..slot
+                        },
+                    ] {
+                        assert!(
+                            auth.reserve(
+                                C4 {
+                                    slot: bad,
+                                    ..record
+                                },
+                                eligible,
+                                &pair,
+                                |_| panic!()
+                            )
+                            .is_err()
+                        );
+                    }
+                    assert!(
+                        auth.reserve(
+                            C4 {
+                                anchors: [anchors[1], anchors[0]],
+                                ..record
+                            },
+                            eligible,
+                            &pair,
+                            |_| panic!()
+                        )
+                        .is_err()
+                    );
+                    // Simulate a crash after reservation. A stale record cannot
+                    // transfer that reservation to a different target.
+                    assert!(
+                        auth.reserve(record, eligible, &pair, |mut r| {
+                            r.output.target[0] ^= 1;
+                            Ok(History::Reserved(r))
+                        })
+                        .is_err()
+                    );
+                    assert!(
+                        auth.reserve(record, eligible, &pair, |_| Err(Error::Unavailable))
+                            .is_err()
+                    );
+                    let Action::Open(first) =
+                        auth.reserve(record, eligible, &pair, |r| Ok(History::Reserved(r)))?
+                    else {
+                        panic!()
+                    };
+                    let mut lost = noise.clone();
+                    let restored =
+                        h.check_aggregates(slot, &key, &mut lost, |_, got| got == anchors)?;
+                    assert!(matches!(
+                        first.open::<()>(restored, &mut scratch, |claim, _| {
+                            interrupted = Some(claim);
+                            Err(Error::Unavailable)
+                        }),
+                        Err(Error::Unavailable)
+                    ));
+                    let saved = interrupted.unwrap().reservation;
+                    // A second receipt, older binary or incomplete write never
+                    // allows a new attempt to take over the saved reservation.
+                    for alias in [
+                        Reservation {
+                            receipt: [8; 32],
+                            ..saved
+                        },
+                        Reservation {
+                            version: 0,
+                            ..saved
+                        },
+                    ] {
+                        assert!(matches!(
+                            auth.reserve(record, eligible, &pair, |_| Ok(History::Reserved(alias))),
+                            Err(Error::InvalidContext)
+                        ));
+                    }
+                    assert!(lost.iter().all(|&x| x == 0));
+                    assert!(scratch.iter().all(|&x| x == 0));
+                    // Recovered history must still name this precise target and
+                    // its C4 statements. A valid but unrelated anchor must fail.
+                    let mut stale = record;
+                    stale.anchors[0].1[0] ^= 1;
+                    assert!(
+                        auth.reserve(stale, eligible, &pair, |_| Ok(History::Reserved(saved)))
+                            .is_err()
+                    );
+                    let Action::Open(retry) =
+                        auth.reserve(record, eligible, &pair, |_| Ok(History::Reserved(saved)))?
+                    else {
+                        panic!()
+                    };
+                    let mut changed = noise.clone();
+                    changed[0] += 1;
+                    let different = h.check_aggregates(slot, &key, &mut changed, |_, _| true)?;
+                    assert!(matches!(
+                        retry.open::<()>(different, &mut scratch, |_, _| panic!()),
+                        Err(Error::InvalidShare)
+                    ));
+                    assert!(changed.iter().all(|&x| x == 0));
+                }
+                let Action::Open(permit) = auth.reserve(record, eligible, &pair, |r| {
+                    Ok(History::Reserved(interrupted.map_or(r, |c| c.reservation)))
+                })?
+                else {
+                    panic!()
+                };
+                let restored = h.check_aggregates(slot, &key, &mut noise, |s, got| {
+                    s == slot && got == anchors
+                })?;
+                let (statement, words) = permit.open(restored, &mut scratch, |claim, e| {
+                    assert_eq!(e.quotients().len(), w);
+                    Ok((claim, e.share().residues().to_vec()))
+                })?;
+                if let Some(first) = interrupted {
+                    // Same pinned inputs on unfinished recovery, no new coins.
+                    assert_eq!(statement, first);
+                }
+                assert!(noise.iter().all(|&x| x == 0));
+                // After the durable write the caller only receives the stored
+                // bytes. Neither a restored noise buffer nor a new proof is needed.
+                let bytes = b"signed C6 with full share and proof";
+                let saved = Stored::bind(statement.reservation.id(), bytes)?;
+                let published = statement.reservation;
+                let Action::Replay(sent) = auth.reserve(record, eligible, &pair, |_| {
+                    Ok(History::Published(published, saved, bytes))
+                })?
+                else {
+                    panic!()
+                };
+                assert_eq!(sent, bytes);
+                let stale = Reservation {
+                    version: 0,
+                    ..published
+                };
+                assert!(
+                    auth.reserve(record, eligible, &pair, |_| Ok(History::Published(
+                        stale, saved, bytes
+                    )))
+                    .is_err()
+                );
+                statements.push(statement);
+                values.push(words);
+            }
+            let mut shares: Vec<_> = chosen
+                .iter()
+                .zip(&values)
+                .map(|(&id, v)| Share {
+                    id,
+                    values: ring.import_coeffs(v).unwrap(),
+                })
+                .collect();
+            let verify = |i: usize| Ok(statements[i]);
+            for error in [
+                || Error::InvalidProof,
+                || Error::VerifierFailure,
+                || Error::Unavailable,
+            ] {
+                let bad = auth.combine::<()>(
+                    eligible,
+                    &statements,
+                    &shares,
+                    &mut scratch,
+                    |_| Err(error()),
+                    |_| panic!(),
+                );
+                assert_eq!(bad, Err(error()));
+            }
+            let mut reject = |active: &[u8], claims: &[C6], rows: &[Share<'_>]| {
+                auth.combine::<()>(active, claims, rows, &mut scratch, verify, |_| panic!())
+                    .unwrap_err()
+            };
+            assert_eq!(
+                reject(&eligible[..eligible.len() - 1], &statements, &shares),
+                Error::InvalidMembers
+            );
+            assert_eq!(
+                reject(eligible, &statements, &shares[..9]),
+                Error::InvalidMembers
+            );
+            shares[1].id = shares[0].id;
+            assert_eq!(
+                reject(eligible, &statements, &shares),
+                Error::InvalidMembers
+            );
+            shares[1].id = chosen[1];
+            let mut wrong = statements.clone();
+            wrong[0].reservation.c4.anchors[0].1[1] ^= 1;
+            assert_eq!(reject(eligible, &wrong, &shares), Error::InvalidShare);
+            // Even verified C6 public inputs must open this exact prefix.
+            wrong.clone_from(&statements);
+            wrong[0].commitment[0] ^= 1;
+            assert_eq!(
+                auth.combine::<()>(
+                    eligible,
+                    &wrong,
+                    &shares,
+                    &mut scratch,
+                    |i| Ok(wrong[i]),
+                    |_| panic!()
+                ),
+                Err(Error::InvalidShare)
+            );
+            auth.combine(
+                eligible,
+                &statements,
+                &shares,
+                &mut scratch,
+                verify,
+                |witness| {
+                    assert_eq!(
+                        witness.coordinates,
+                        chosen.iter().map(|&id| id + 1).collect::<Vec<_>>()
+                    );
+                    assert_eq!(witness.message.len(), 50);
+                    assert_eq!(witness.message[0], 6);
+                    assert!(witness.message[1..].iter().all(|&v| v == 0));
+                    assert_eq!(witness.claims, &statements);
+                    Ok(())
+                },
+            )?;
+            // The C6 prefix does not cover the last coefficient. Full-share
+            // transport must additionally check the signed exact-byte digest.
+            values[0][w - 1] ^= 1;
+            let shares: Vec<_> = chosen
+                .iter()
+                .zip(&values)
+                .map(|(&id, v)| Share {
+                    id,
+                    values: ring.import_coeffs(v).unwrap(),
+                })
+                .collect();
+            assert!(
+                auth.combine::<()>(
+                    eligible,
+                    &statements,
+                    &shares,
+                    &mut scratch,
+                    verify,
+                    |_| panic!()
+                )
+                .is_err()
+            );
+            assert!(scratch.iter().all(|&x| x == 0));
+            // A signed full share can still encode a nonzero omitted tail.
+            // Every last coefficient is the constant (Q−1)/2 in CRT: qᵢ
+            // divides Q and is odd, so each residue is (qᵢ−1)/2. Any
+            // quorum interpolates that same constant, which decodes to 32768.
+            // Supply matching full digests to reach the independent tail check.
+            for (row, claim) in values.iter_mut().zip(&mut statements) {
+                use sha3::{Digest, Keccak256};
+                for (limb, q) in row.chunks_exact_mut(n).zip(ring.moduli()) {
+                    limb[n - 1] = q.value() / 2;
+                }
+                let mut signed = Keccak256::new();
+                signed.update(b"plico/full-share/v1");
+                for x in row {
+                    signed.update(x.to_le_bytes());
+                }
+                claim.digest = signed.finalize().into();
+            }
+            let tailed: Vec<_> = chosen
+                .iter()
+                .zip(&values)
+                .map(|(&id, row)| Share {
+                    id,
+                    values: ring.import_coeffs(row).unwrap(),
+                })
+                .collect();
+            assert_eq!(
+                auth.combine::<()>(
+                    eligible,
+                    &statements,
+                    &tailed,
+                    &mut scratch,
+                    |i| Ok(statements[i]),
+                    |_| panic!()
+                ),
+                Err(Error::PlaintextRange)
+            );
+            assert!(scratch.iter().all(|&x| x == 0));
+            Ok(())
+        },
+    )
+    .unwrap();
+}

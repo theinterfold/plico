@@ -33,6 +33,8 @@ authenticated records, proof adapters and persistence.
 | D25 | [Lift signed products from any number of primes](#d25-lift-a-signed-product-from-any-number-of-primes). | Keep the two-prime path and borrow wider digits from the inverse transform. |
 | D26 | [Read the seeded V1 envelope](#d26-reading-a-v1-committee-key). | A fixed setup can reproduce an existing key. It cannot authorize a fresh contribution. |
 | D27 | [Bound a complete integer result](#d27-bounding-a-complete-integer-result). | Check the expression before reading the ciphertext stream. |
+| D28 | [Freeze public deals](#d28-reproducible-public-deals). | Both keys, both distributions and recovery must refer to the same contributors. |
+| D29 | [Reserve before restore](#d29-reserve-before-restore). | An unfinished attempt can recover the same partial. A completed one can only retransmit. |
 
 ### D9: one reciprocal per modulus
 
@@ -240,5 +242,27 @@ the two passes separate to avoid retaining a second matrix. C4 checks the
 local key pair, remote ciphertexts and all recovered roots before lending
 the two aggregates. Its roster digest includes the frozen view and exact
 manifest order. The application must persist the actual publications.
+
+### D29: reserve before restore
+
+The [opening](../../crates/bfv/src/release.rs) binds a single position and
+slot, both zero. The application verifies the receipt and ordered input set.
+Plico checks the matching admission, publication, transcript, output digest
+and commitment. Per key and member, reserve both slot → target and target →
+slot atomically. The key index binds the publication. Alternate contribution
+documents and receipts cannot grant another slot. The reservation pins the
+exact documents, receipt and C4 anchors. One attempt holds a permit and
+consumes its noise owner.
+
+On restart check current authority, the latest sealed revision and exclusive
+ownership. Before a result write, only that reservation may restore the two
+aggregates and recompute the deterministic partial. Once committed, replay
+the complete signed bytes, including proofs. Never publish before that write.
+The application supplies atomicity, sealing and independent rollback checks.
+
+Verify each selected member's C4 anchors, full-share digest and C6 proof.
+The native prefix binds only the first 50 coefficients per limb. Interpolate
+the full shares at their original coordinates, decode every coefficient and
+reject a nonzero tail. C7 receives the same order and the low 50 coefficients.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

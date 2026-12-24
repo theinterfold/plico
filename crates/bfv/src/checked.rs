@@ -14,7 +14,7 @@ type Coefficients<'a> = &'a Poly<'a, Coeff, &'a [u64]>;
 /// Caller-authenticated output record. `key` identifies the same versioned
 /// session, roster and key as [`Slot::key`]. `target` must bind the approved
 /// computation, domain, output position, exact byte digest and prefix width.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Output {
     pub key: [u8; 32],
     pub target: [u8; 32],
@@ -41,7 +41,8 @@ pub struct CheckedOutput<'a> {
 /// }
 /// ```
 pub struct CheckedAggregates<'a> {
-    slot: Slot,
+    pub(crate) slot: Slot,
+    pub(crate) anchors: [(Sharing, [u8; 32]); 2],
     key: Coefficients<'a>,
     noise: &'a mut [u64],
 }
@@ -83,13 +84,18 @@ impl Commitments {
         noise: &'a mut [u64],
         authenticate: impl FnOnce(Slot, [(Sharing, [u8; 32]); 2]) -> bool,
     ) -> Result<CheckedAggregates<'a>, Error> {
-        let shares = CheckedAggregates { slot, key, noise };
+        let mut shares = CheckedAggregates {
+            slot,
+            key,
+            noise,
+            anchors: [(Sharing::Key, [0; 32]); 2],
+        };
         let e = key.ring().import_coeffs(shares.noise)?;
-        let anchors = [
+        shares.anchors = [
             (Sharing::Key, self.aggregate(key)?),
             (Sharing::Noise(slot.index), self.aggregate(&e)?),
         ];
-        if !authenticate(slot, anchors) {
+        if !authenticate(slot, shares.anchors) {
             return Err(Error::InvalidShare);
         }
         Ok(shares)

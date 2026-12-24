@@ -33,6 +33,11 @@ checks integer bounds for sums followed by products. Inspect the ordered
 stream separately in the guest and the application. The application must
 verify proofs, the receipt and its own input set before authorizing an output.
 
+[`Run::with_authorized`](crates/bfv/src/release.rs) checks the expected
+output against the application verdict and exact bytes. Reserve before
+restoring C4 material. A completed retry returns the saved publication.
+Combine exactly the late quorum in committee order, using full shares.
+
 Callers supply the ordered moduli and roots, storage, sampling bounds, random
 words and committee rules. A polynomial stores one contiguous block of
 coefficients per modulus. The [round trip](crates/bfv/tests/roundtrip.rs)

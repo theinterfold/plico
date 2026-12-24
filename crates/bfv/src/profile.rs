@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Public SS definitions from Interfold 08b4dab, crates/bfv/params.
 
-use crate::Error;
+use crate::{Error, sharing::Committee};
 use plico_math::rns::{Modulus, Ring};
 
 pub(super) const N: usize = 16384;
 pub(super) const L: usize = 6;
+pub(super) const COORDS: [u8; 19] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+];
 
 const fn modulus(q: u64) -> Modulus {
     match Modulus::new(q) {
@@ -35,6 +38,11 @@ pub enum Profile {
 }
 
 impl Profile {
+    pub(super) fn committee(self) -> Result<Committee<'static>, Error> {
+        let (n, h, t) = self.sizes();
+        Committee::new(self.threshold(), &COORDS[..n], h, t)
+    }
+
     pub const STATEMENT: &'static str = "interfold-bfv-v5";
     pub const PLAINTEXT: u64 = 65537;
     pub const ERROR: u8 = 20;

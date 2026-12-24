@@ -159,10 +159,25 @@ impl Admission {
 /// First-pass records remain borrowed and cannot be changed under the root.
 pub struct Run<'a> {
     plan: &'a Plan<'a>,
-    hashes: &'a Commitments,
-    key: &'a CommitteeKey<'a>,
+    pub(super) hashes: &'a Commitments,
+    pub(super) key: &'a CommitteeKey<'a>,
     records: &'a [Ciphertext],
-    root: [u8; 32],
+    pub(super) root: [u8; 32],
+}
+
+impl Publication<'_> {
+    pub(super) fn bind(&self, h: &mut Keccak256) {
+        let s = self.session;
+        let r = s.request;
+        h.update(Profile::STATEMENT);
+        h.update(s.profile.id());
+        h.update(r.chain);
+        h.update(r.contract);
+        h.update(r.id);
+        h.update(r.committee);
+        h.update(s.roster);
+        h.update(self.envelope.0);
+    }
 }
 
 impl Plan<'_> {
@@ -187,19 +202,9 @@ impl Plan<'_> {
         {
             return Err(PolyError::WrongLength.into());
         }
-        let publication = key.publication();
-        let s = publication.session;
-        let r = s.request;
         let mut h = Keccak256::new();
         h.update(b"plico/program/v1");
-        h.update(Profile::STATEMENT);
-        h.update(s.profile.id());
-        h.update(r.chain);
-        h.update(r.contract);
-        h.update(r.id);
-        h.update(r.committee);
-        h.update(s.roster);
-        h.update(publication.envelope.0);
+        key.publication().bind(&mut h);
         h.update(p.image);
         h.update(p.parameters);
         for id in p.verifiers {
