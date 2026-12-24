@@ -353,4 +353,20 @@ share or result tail before deciding whether to accept it. This removes
 source-level early exits within those scans. It gives no timing guarantee.
 See the [cleanup limits](../../SECURITY.md#cleanup) before considering private use.
 
+### D33: reuse transport scratch before encryption
+
+The [dealer](../../crates/bfv/src/fixture/generation.rs) fills all six
+share limbs before preparing any recipient key. Keep the distribution
+constant in the idle C3 workspace, clear it after the last limb and reuse
+the space for each encryption. `DealerWork` clears the entire allocation
+on all exits. This saves one `6·16384`-word polynomial (768 KiB) without
+changing the draw order or retaining a second share matrix.
+
+The [native limits](../../testing/native-limits.txt) count all 19 Small
+C0 generations and a complete public deal separately. The deal includes
+the 18 generation rows, both distributions, all commitments, 12 local rows,
+216 remote encryptions and cleanup. The caller preallocates tables, keys,
+link records, factors, errors and scratch. The callback checks borrowed
+events without copying them. Count conversion, queues and storage separately.
+
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

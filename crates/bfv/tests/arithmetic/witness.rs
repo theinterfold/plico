@@ -9,7 +9,7 @@ use plico_bfv::{
     opening::Slot,
     sampling::{Purpose, sample},
     sharing::{Committee, Sharing},
-    v1::{Basis as Context, Commitments, Output, Profile},
+    v1::{Basis as Context, Commitments, Output, Profile, Request, Setup, fixture::*},
 };
 use sha2::{Digest, Sha256};
 use std::{fmt::Write, hint::black_box};
@@ -38,6 +38,118 @@ pub(super) fn measure_rows(observed: &mut String) {
     let dec = Decryption::new(group, &aux, WIDTH).unwrap();
     c3(observed, group, &tx, &hashes);
     c6(observed, &dec, &hashes);
+    let mut table = vec![0; Setup::WORDS];
+    let setup = Setup::new(&mut table).unwrap();
+    let request = Request {
+        chain: [1; 32],
+        contract: [2; 20],
+        id: [3; 32],
+        committee: [4; 32],
+    };
+    let fixture = Fixture::new(&hashes, &setup, PROFILE, request, &dkg, &aux).unwrap();
+    dealer(observed, &fixture);
+}
+
+fn dealer(observed: &mut String, fixture: &Fixture<'_>) {
+    let n = PROFILE.threshold().degree();
+    let parties = PROFILE.sizes().0;
+    let mut keys = vec![vec![0; 4 * n]; parties];
+    let mut secret = vec![0; n];
+    let mut words = vec![91; fixture.scratch_words()];
+    let mut recipients = Vec::with_capacity(parties);
+    let setup = measure(|| {
+        for (i, key) in keys.iter_mut().enumerate() {
+            let c0 = fixture
+                .c0(i as u8, key, &mut secret, &mut words, |_| Ok(()))
+                .unwrap();
+            recipients.push(Some(c0));
+            secret.as_mut_slice().zeroize();
+        }
+    });
+    assert!(words.iter().all(|&x| x == 0));
+    let view = fixture.freeze(&recipients).unwrap();
+    let mut links = vec![Link::default(); view.links()];
+    let mut factors = vec![92; 3 * n];
+    let mut errors = vec![93; 2 * n];
+    // Refuse a short matrix before the first event. The owned workspaces
+    // must clear even on a shape error, including the last admitted word.
+    let len = words.len();
+    words.fill(91);
+    let short = DealerWork {
+        words: &mut words[..len - 1],
+        factors: &mut factors,
+        errors: &mut errors,
+    };
+    assert!(matches!(
+        view.replay(view.id(), 18, short, &mut links, |_| panic!()),
+        Err(Error::Arithmetic(plico_math::rns::PolyError::WrongLength))
+    ));
+    assert_eq!(words[len - 1], 91);
+    assert!(words[..len - 1].iter().all(|&x| x == 0));
+    assert!(factors.iter().all(|&x| x == 0));
+    assert!(errors.iter().all(|&x| x == 0));
+
+    // Same public Small job as the #25 replay. With dealer 18 last, each
+    // lane emits 18·6 encrypted rows followed by 6 local rows. Reusing the
+    // constant's storage too soon changes the ordered document digest.
+    let mut counts = [0; 4];
+    words.fill(91);
+    factors.fill(92);
+    errors.fill(93);
+    let deal = measure(|| {
+        let job = DealerWork {
+            words: &mut words,
+            factors: &mut factors,
+            errors: &mut errors,
+        };
+        let result = view
+            .replay(view.id(), 18, job, &mut links, |event| {
+                match event {
+                    Event::Key(row) => {
+                        assert_eq!(row.quotients().len(), 6 * n);
+                        counts[0] += 1;
+                    }
+                    Event::Lift { index, .. } => {
+                        assert_eq!(index, counts[1]);
+                        counts[1] += 1;
+                    }
+                    Event::Local(id, _) => {
+                        assert_eq!(id.recipient, 18);
+                        counts[2] += 1;
+                    }
+                    Event::Encrypted {
+                        route,
+                        row,
+                        evidence,
+                    } => {
+                        assert_eq!(route, Route::Remote);
+                        assert_eq!(usize::from(row.id.recipient), counts[3] / 6 % 18);
+                        assert_eq!(usize::from(row.id.limb), counts[3] % 6);
+                        assert_eq!(evidence.quotients().len(), 4 * n);
+                        counts[3] += 1;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        // Pinned before reusing the transport workspace (000d4ef).
+        assert_eq!(
+            result.document(),
+            [
+                240, 26, 112, 128, 216, 37, 139, 63, 95, 148, 200, 210, 195, 165, 19, 194, 197,
+                207, 81, 123, 74, 38, 238, 68, 82, 32, 146, 18, 120, 75, 46, 113,
+            ]
+        );
+    });
+    assert_eq!(counts, [18, n, 12, 216]);
+    assert!(words.iter().all(|&x| x == 0));
+    assert!(factors.iter().all(|&x| x == 0));
+    assert!(errors.iter().all(|&x| x == 0));
+    writeln!(observed, "small-c0-all.requests {}", setup.count_total).unwrap();
+    writeln!(observed, "small-dealer.requests {}", deal.count_total).unwrap();
+    writeln!(observed, "small-dealer.scratch-bytes {}", len * 8).unwrap();
+    writeln!(observed, "small-dealer.factor-bytes {}", factors.len() * 8).unwrap();
+    writeln!(observed, "small-dealer.error-bytes {}", errors.len()).unwrap();
 }
 
 fn c3(observed: &mut String, group: Committee<'_>, tx: &Transport<'_>, hashes: &Commitments) {

@@ -11,3 +11,8 @@ small-c3.key-bytes 1048576
 small-c6-open.requests 0
 small-c6-cancel.requests 0
 small-c6.scratch-bytes 2883584
+small-c0-all.requests 0
+small-dealer.requests 0
+small-dealer.scratch-bytes 17825792
+small-dealer.factor-bytes 393216
+small-dealer.error-bytes 32768

@@ -334,10 +334,12 @@ impl View<'_> {
             }
         }
         let parties = self.recipients.len();
-        let (matrix, rest) = rest.split_at_mut(parties * W);
+        let (matrix, rest) = work.words.split_at_mut(parties * W);
         let (storage, work) = rest.split_at_mut(f.tx.key_words()?);
         let mut roots = [[0; 32]; 2];
         for (lane, kind) in [Sharing::Key, Sharing::Noise(0)].into_iter().enumerate() {
+            // C3 starts only after all limbs have consumed this constant.
+            let constant = &mut work[..W];
             for j in 0..N {
                 if lane == 0 {
                     for (i, q) in ring.moduli().iter().enumerate() {
@@ -367,6 +369,7 @@ impl View<'_> {
                 f.committee
                     .deal_limb(&poly, i, &job, kind, limb, &mut source)?;
             }
+            constant.zeroize();
             for recipient in 0..parties {
                 let route = self.route(dealer, recipient as u8)?;
                 let key = self.recipients[recipient]

@@ -154,11 +154,12 @@ impl<'a> Fixture<'a> {
         let threshold = BoundedProduct::new(ring, aux, ring.moduli()[0].value() / 2, 1)?;
         let transport =
             BoundedProduct::new(dkg.ring(), aux, dkg.ring().moduli()[1].value() / 2, 1)?;
-        // A distribution dominates the other phases: it needs at least
-        // 4W words plus the transport and prepared key workspaces. C4
-        // needs 2W+7N plus transport scratch. Key generation uses 3W
-        // plus two auxiliary operands, already covered by transport scratch.
-        let scratch = (parties + 1) * W + tx.scratch_words() + tx.key_words()?;
+        // W = 6N. Even Minimum has a 3W matrix and at least 4N key words,
+        // enough for C4's 2W+7N alongside transport scratch. Generation
+        // needs 3W and two auxiliary operands. Transport scratch includes
+        // those operands and 10N words, so it can also hold one constant
+        // before any row is encrypted.
+        let scratch = parties * W + tx.scratch_words() + tx.key_words()?;
         if scratch > isize::MAX as usize / 8 {
             return Err(PolyError::CapacityExceeded.into());
         }
@@ -188,8 +189,8 @@ impl<'a> Fixture<'a> {
         })
     }
 
-    /// One distribution matrix, one threshold polynomial, one C3 key and
-    /// one encryption workspace. Reuse for C0, aggregation and recovery.
+    /// One distribution matrix, one prepared C3 key and one encryption
+    /// workspace. Reuse for C0, generation, aggregation and recovery.
     pub fn scratch_words(&self) -> usize {
         self.scratch
     }
