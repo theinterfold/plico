@@ -26,6 +26,11 @@ is for public compatibility checks only. New ceremonies remain disabled.
 versioned labels. Freeze all recipient positions before generating paired
 key rows. Use one authenticated roster for aggregation and recipient recovery.
 Every sample, including each secret, can be recomputed by anyone.
+`Fixture::c0` checks the full dealer workspace (`scratch_words()`) before
+generating a key. Separate workers can use `c0_words()` for `c0_only`,
+`READ_C0_WORDS` for restore, `AGGREGATE_WORDS` for aggregation and
+`recovery_words()` for one recipient. All counts are in `u64` words.
+Cleanup covers the entire admitted slice.
 
 [`Client`](crates/bfv/src/client.rs) encrypts an ascending plaintext and
 lends its optional witness during that same call. [`Program`](crates/bfv/src/evaluation.rs)

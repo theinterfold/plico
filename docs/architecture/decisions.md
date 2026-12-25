@@ -39,6 +39,7 @@ authenticated records, proof adapters and persistence.
 | D31 | [Check native allocation counts](#d31-native-resource-limits). | Detect hidden heap work separately from caller-provided scratch. |
 | D32 | [Scope intermediate words to one operation](#d32-keep-intermediate-words-within-their-operation). | Limit reuse of draw, quotient and packing temporaries. |
 | D33 | [Reuse transport scratch before encryption](#d33-reuse-transport-scratch-before-encryption). | A dealer finishes the share matrix before preparing a recipient key. |
+| D34 | [Size fixture operations separately](#d34-fixture-workspaces). | A recipient can restore its key and recover both aggregates without allocating a dealer matrix. |
 
 ### D9: one reciprocal per modulus
 
@@ -369,5 +370,23 @@ the 18 generation rows, both distributions, all commitments, 12 local rows,
 216 remote encryptions and cleanup. The caller preallocates tables, keys,
 link records, factors, errors and scratch. The callback checks borrowed
 events without copying them. Count conversion, queues and storage separately.
+
+### D34: fixture workspaces
+
+For degree `n` and `m` auxiliary primes, [C0](../../crates/bfv/src/fixture.rs)
+restore needs `4n` words for the table and expanded row. Generation reuses
+them for two auxiliary operands, taking `max(4n, 2mn)`. Aggregation keeps
+one six-limb sum and one incoming row (`12n`).
+
+[Recovery](../../crates/bfv/src/fixture/recovery.rs) checks the local pair
+before borrowing the same storage for the two totals (`12n`), key, ciphertext
+and message (`7n`) and [decryption](../../crates/bfv/src/encryption.rs)
+(`5n + 8`, including two digits and six projection weights). Take the larger
+of `2mn` and `24n + 8`. With two auxiliary primes this takes 3,145,792 bytes.
+The [native check](../../crates/bfv/tests/arithmetic/witness.rs) measures
+all 19 Small key generations (`c0_only`) and restores with 524,288 bytes
+per worker. These sizes exclude caller inputs and outputs. `c0` still
+checks the full dealer budget before drawing, so an undersized dealer
+cannot publish a key and discover the shortfall later.
 
 [Review rules](../../AGENTS.md) · [Invariants and checks](invariants.md)

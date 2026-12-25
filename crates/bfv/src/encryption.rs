@@ -59,6 +59,7 @@ pub struct Transport<'a> {
     scale: u64,
     error_bound: u8,
     words: usize,
+    decrypt_words: usize,
 }
 
 /// One authenticated public key, borrowed inside [`Transport::with_key`].
@@ -134,7 +135,10 @@ impl<'a> Transport<'a> {
         // Each ring fits a u64 slice. Serial rows use two auxiliary operands
         // independent of the number of limbs in the optional prepared key.
         let encrypt = 4 * size + 2 * n + 2 * product.operand_words();
-        let words = encrypt.max(size + n + decode_words(ring)?);
+        // The decoded message and phase stay live while the transformed
+        // key's storage is reused by decode (at least `size` words).
+        let decrypt_words = n + size + decode_words(ring)?;
+        let words = encrypt.max(decrypt_words);
         if words > isize::MAX as usize / 8 {
             return Err(PolyError::CapacityExceeded.into());
         }
@@ -146,6 +150,7 @@ impl<'a> Transport<'a> {
             scale: product_mod(ring, t),
             error_bound,
             words,
+            decrypt_words,
         })
     }
 
@@ -153,6 +158,12 @@ impl<'a> Transport<'a> {
     /// entire slice after capacity checks, including on error and unwinding.
     pub fn scratch_words(&self) -> usize {
         self.words
+    }
+
+    /// Minimum scratch for [`Self::decrypt`] alone. Decryption uses the
+    /// transport ring, independent of the auxiliary encryption basis.
+    pub fn decrypt_words(&self) -> usize {
+        self.decrypt_words
     }
 
     /// Two components across `k` transport and `m` auxiliary primes: `2kmn`.
@@ -340,7 +351,8 @@ impl<'a> Transport<'a> {
 
     /// Supply authenticated ciphertext and recipient key. Decode c₀+c₁·s,
     /// then verify the recovered share against the original deal before copying.
-    /// The caller clears the key, ciphertext and retained output.
+    /// Supply at least [`Self::decrypt_words`] scratch words. The caller
+    /// clears the key, ciphertext and retained output.
     pub fn decrypt(
         &self,
         id: ShareId,
@@ -350,7 +362,7 @@ impl<'a> Transport<'a> {
         scratch: &mut [u64],
         verify: impl FnOnce(ShareId, &[u64]) -> bool,
     ) -> Result<(), Error> {
-        if scratch.len() < self.words {
+        if scratch.len() < self.decrypt_words {
             return Err(PolyError::WrongLength.into());
         }
         let ring = self.ntt.ring();

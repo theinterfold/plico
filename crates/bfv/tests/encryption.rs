@@ -134,6 +134,7 @@ fn transport_sizes_each_component_for_the_auxiliary_basis() {
             let tx = Transport::new(group, &ntt, &fields[0], &aux, 3).unwrap();
             assert_eq!(tx.key_words(), Ok(2 * 16 * count));
             assert_eq!(tx.scratch_words(), 4 * 16 + 2 * 8 + 2 * 8 * count);
+            assert_eq!(tx.decrypt_words(), 5 * 8 + 8);
             let mut work = vec![99; tx.scratch_words()];
             let mut key = vec![99; tx.key_words().unwrap() + 1];
             let check = |w: Evidence<'_>| {
@@ -273,9 +274,37 @@ fn encrypt_and_open_the_same_share() {
         assert!(work.iter().all(|&x| x == 0));
         let mut out = [0; 8];
         let verify = |tag, v: &[u64]| tag == row.id && v == row.message;
+        // Decryption retains an 8-word message and 16-word phase. The
+        // transformed key gives way to 16 scaled residues, two digits and
+        // six projection weights. The auxiliary encryption basis is idle.
+        let words = tx.decrypt_words();
+        assert_eq!(words, 8 + 16 + 16 + 2 + 6);
+        out.fill(99);
+        work.fill(91);
+        assert_eq!(
+            tx.decrypt(
+                row.id,
+                &ct,
+                &secret,
+                &mut out,
+                &mut work[..words - 1],
+                |_, _| panic!()
+            ),
+            Err(plico_math::rns::PolyError::WrongLength.into())
+        );
+        assert!(work.iter().all(|&x| x == 91));
+        assert_eq!(out, [99; 8]);
+        tx.decrypt(row.id, &ct, &secret, &mut out, &mut work[..words], verify)
+            .unwrap();
+        assert_eq!(out, row.message);
+        assert!(work[..words].iter().all(|&x| x == 0));
+        assert!(work[words..].iter().all(|&x| x == 91));
+        // Existing callers may supply a shared encryption workspace.
+        out.fill(99);
         tx.decrypt(row.id, &ct, &secret, &mut out, &mut work, verify)
             .unwrap();
         assert_eq!(out, row.message);
+        assert!(work.iter().all(|&x| x == 0));
         out.fill(99);
         // Even a perfectly decodable ciphertext from another slot must fail.
         let other = ShareId {

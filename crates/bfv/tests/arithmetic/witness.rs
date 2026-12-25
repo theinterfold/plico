@@ -67,6 +67,41 @@ fn dealer(observed: &mut String, fixture: &Fixture<'_>) {
         }
     });
     assert!(words.iter().all(|&x| x == 0));
+    writeln!(observed, "small-c0-all.requests {}", setup.count_total).unwrap();
+    // The seeded wire omits a. A key worker must produce the same b and
+    // seed as a dealer, then expand a and verify the original commitment.
+    {
+        let mut key = vec![0; 4 * n];
+        let mut wire = vec![0; C0::BYTES];
+        let mut encoded = vec![0; C0::BYTES];
+        for restore in [false, true] {
+            let (stage, len) = if restore {
+                ("read-c0", Fixture::READ_C0_WORDS)
+            } else {
+                ("c0-only", fixture.c0_words())
+            };
+            let mut work = vec![91; len];
+            let calls = measure(|| {
+                for original in recipients.iter().flatten() {
+                    original.write(&mut wire).unwrap();
+                    let record = original.record();
+                    let c0 = if restore {
+                        fixture.read_c0(record, &wire, &mut key, &mut work)
+                    } else {
+                        fixture.c0_only(record.owner, &mut key, &mut secret, &mut work, |_| Ok(()))
+                    }
+                    .unwrap();
+                    secret.as_mut_slice().zeroize();
+                    assert_eq!(c0.record().commitment, record.commitment);
+                    c0.write(&mut encoded).unwrap();
+                    assert_eq!(wire, encoded);
+                }
+            });
+            assert!(work.iter().all(|&x| x == 0));
+            writeln!(observed, "small-{stage}-all.requests {}", calls.count_total).unwrap();
+            writeln!(observed, "small-{stage}.scratch-bytes {}", len * 8).unwrap();
+        }
+    }
     let view = fixture.freeze(&recipients).unwrap();
     let mut links = vec![Link::default(); view.links()];
     let mut factors = vec![92; 3 * n];
@@ -145,7 +180,6 @@ fn dealer(observed: &mut String, fixture: &Fixture<'_>) {
     assert!(words.iter().all(|&x| x == 0));
     assert!(factors.iter().all(|&x| x == 0));
     assert!(errors.iter().all(|&x| x == 0));
-    writeln!(observed, "small-c0-all.requests {}", setup.count_total).unwrap();
     writeln!(observed, "small-dealer.requests {}", deal.count_total).unwrap();
     writeln!(observed, "small-dealer.scratch-bytes {}", len * 8).unwrap();
     writeln!(observed, "small-dealer.factor-bytes {}", factors.len() * 8).unwrap();

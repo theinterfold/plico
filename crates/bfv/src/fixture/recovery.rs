@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
-use super::{Component, Contribution, Hash, L, Link, N, Route, View, W, small};
+use super::{Component, Contribution, Fixture, Hash, L, Link, N, Route, View, W, small};
 use crate::{
     Error,
     encryption::ShareId,
@@ -80,6 +80,7 @@ impl Accepted<'_> {
     }
 
     /// Read one authenticated row into the provided polynomial at a time.
+    /// Supply at least [`Fixture::AGGREGATE_WORDS`] scratch words.
     /// The caller discards the entire envelope if any read or check fails.
     pub fn aggregate<'a>(
         &'a self,
@@ -87,13 +88,13 @@ impl Accepted<'_> {
         scratch: &mut [u64],
         mut read: impl FnMut(u8, Component, usize, &mut [u64]) -> Result<(), Error>,
     ) -> Result<Candidate<'a>, Error> {
-        if scratch.len() < 2 * W {
+        if scratch.len() < Fixture::AGGREGATE_WORDS {
             return Err(PolyError::WrongLength.into());
         }
         let f = self.view.fixture;
         let ring = f.profile.threshold();
         with_temporary_residues(scratch, |work| {
-            let (total, row) = work[..2 * W].split_at_mut(W);
+            let (total, row) = work[..Fixture::AGGREGATE_WORDS].split_at_mut(W);
             write_envelope(envelope, |family, i, out| {
                 let component = Component::ORDER[family];
                 total.fill(0);
@@ -172,6 +173,7 @@ impl<'a> Candidate<'a> {
 
     /// Local rows have n words. Other accepted senders supply 4n transport
     /// words. An outside recipient can hold a point without opening authority.
+    /// Supply at least [`Fixture::recovery_words`] scratch words.
     pub fn recover<R>(
         &self,
         key: &CommitteeKey<'_>,
@@ -191,7 +193,7 @@ impl<'a> Candidate<'a> {
         if secret.len() != N {
             return Err(Error::InvalidMembers);
         }
-        if scratch.len() < f.scratch {
+        if scratch.len() < f.recovery_words() {
             return Err(PolyError::WrongLength.into());
         }
         let job = f.c0_job(member);
@@ -264,7 +266,7 @@ impl<'a> Candidate<'a> {
                                     ct,
                                     &sk,
                                     message,
-                                    &mut work[..f.tx.scratch_words()],
+                                    &mut work[..f.tx.decrypt_words()],
                                     |actual, m| actual == id && check(m),
                                 )?;
                             }

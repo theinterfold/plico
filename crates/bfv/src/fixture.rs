@@ -189,10 +189,30 @@ impl<'a> Fixture<'a> {
         })
     }
 
-    /// One distribution matrix, one prepared C3 key and one encryption
-    /// workspace. Reuse for C0, generation, aggregation and recovery.
+    /// Dealer scratch, also sufficient for any single fixture operation.
+    /// For separate workers, size each operation independently below.
     pub fn scratch_words(&self) -> usize {
         self.scratch
+    }
+
+    /// Scratch for [`Self::read_c0`]: one two-limb transform table and one
+    /// polynomial. Unpacking `b` finishes before expanding `a`.
+    pub const READ_C0_WORDS: usize = 4 * N;
+
+    /// Scratch for [`Self::c0_only`]. After expansion, the same storage holds
+    /// two auxiliary operands for `b = −a·s + e`.
+    pub fn c0_words(&self) -> usize {
+        Self::READ_C0_WORDS.max(2 * self.transport.operand_words())
+    }
+
+    /// Scratch for [`Accepted::aggregate`]: one sum and one incoming row.
+    pub const AGGREGATE_WORDS: usize = 2 * W;
+
+    /// Scratch for [`Candidate::recover`]. Check the local C0 pair first.
+    /// Then retain both totals, the two-limb key, ciphertext and message
+    /// alongside one decryption. Both phases fit [`Self::scratch_words`].
+    pub fn recovery_words(&self) -> usize {
+        self.c0_words().max(2 * W + 7 * N + self.tx.decrypt_words())
     }
 
     fn c0_job(&self, owner: u8) -> Hash {
@@ -232,7 +252,7 @@ impl<'a> Fixture<'a> {
         // The serialized seed fixes the sampler's slot order even when
         // the caller uses different roots for the subsequent C3 products.
         const ROOTS: [u64; 2] = [16914711519538200, 2212550988622070];
-        let (table, buf) = work[..4 * N].split_at_mut(2 * N);
+        let (table, buf) = work[..Self::READ_C0_WORDS].split_at_mut(2 * N);
         let ntt = NegacyclicNtt::new(self.profile.transport(), &ROOTS, table)?;
         let poly = super::setup::expand(&ntt, &ROOTS, seed, buf)?;
         for (i, dst) in a.chunks_exact_mut(N).enumerate() {
@@ -244,7 +264,8 @@ impl<'a> Fixture<'a> {
     }
 
     /// Restore a public transport key under the authenticated C0 output.
-    /// Retain `4*n` signed words; discard them on error. Use `scratch_words()`.
+    /// Retain `4*n` signed words; discard them on error. Supply at least
+    /// [`Self::READ_C0_WORDS`] scratch words.
     pub fn read_c0<'b>(
         &self,
         record: C0Record,
@@ -258,7 +279,7 @@ impl<'a> Fixture<'a> {
             || !bytes.starts_with(HEADER)
             || bytes[END..END + 2] != [18, 32]
             || key.len() != 4 * N
-            || scratch.len() < self.scratch
+            || scratch.len() < Self::READ_C0_WORDS
         {
             return Err(Error::InvalidContext);
         }
@@ -282,12 +303,31 @@ impl<'a> Fixture<'a> {
         Ok(C0 { record, seed, key })
     }
 
+    /// Generate a labelled transport pair in a shared dealer workspace.
+    /// Check [`Self::scratch_words`] before drawing, so a short dealer
+    /// allocation fails before handing off any key. For a separate key
+    /// worker use [`Self::c0_only`], which has the same output contract.
+    pub fn c0<'b>(
+        &self,
+        owner: u8,
+        key: &'b mut [i64],
+        secret: &mut [i64],
+        work: &mut [u64],
+        emit: impl FnOnce(C0Evidence<'_>) -> Result<(), Error>,
+    ) -> Result<C0<'b>, Error> {
+        if work.len() < self.scratch {
+            return Err(Error::InvalidContext);
+        }
+        self.c0_only(owner, key, secret, work, emit)
+    }
+
     /// Generate a labelled transport pair. Supply `4*n` signed words for
-    /// `(b,a)` and `n` for the secret. Invalid owner or lengths leave both
-    /// untouched. After admission, failure or unwinding clears the secret.
+    /// `(b,a)`, `n` for the secret and at least [`Self::c0_words`] scratch
+    /// words. Invalid owner or lengths leave the buffers untouched. After
+    /// admission, failure or unwinding clears the secret.
     /// The caller discards the public key on error and clears the retained
     /// secret after successful use.
-    pub fn c0<'b>(
+    pub fn c0_only<'b>(
         &self,
         owner: u8,
         key: &'b mut [i64],
@@ -298,7 +338,7 @@ impl<'a> Fixture<'a> {
         if usize::from(owner) >= self.profile.sizes().0
             || key.len() != 4 * N
             || secret.len() != N
-            || work.len() < self.scratch
+            || work.len() < self.c0_words()
         {
             return Err(Error::InvalidContext);
         }

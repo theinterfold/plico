@@ -334,7 +334,7 @@ fn dealer_workspace_tracks_the_committee_and_auxiliary_basis() {
         .collect();
     let mut dkg = Basis::new(n, &qs);
     let dkg = dkg.transform();
-    for m in 1..=3 {
+    for m in [1, 2, 3, 13] {
         let mut aux = Basis::new(n, &primes(n, 62, m));
         let aux = aux.transform();
         for (profile, parties) in [
@@ -354,7 +354,16 @@ fn dealer_workspace_tracks_the_committee_and_auxiliary_basis() {
                 // four prepared key limbs and two operands to the fixed 10N.
                 // A fixed two-prime size or a separate constant breaks this bound.
                 let expected = (6 * parties + 10 + 6 * m) * n;
-                assert_eq!(fixture.unwrap().scratch_words(), expected);
+                let f = fixture.unwrap();
+                assert_eq!(f.scratch_words(), expected);
+                assert_eq!(Fixture::READ_C0_WORDS, 4 * n);
+                assert_eq!(f.c0_words(), 2 * m * n);
+                assert_eq!(Fixture::AGGREGATE_WORDS, 12 * n);
+                // At 13 primes the local key check (26n) exceeds both
+                // totals plus row decryption (24n + 8). Summing those
+                // phases wastes space; always using the latter truncates it.
+                assert_eq!(f.recovery_words(), (2 * m * n).max(24 * n + 8));
+                assert!(f.recovery_words() <= f.scratch_words());
             }
         }
     }
