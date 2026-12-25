@@ -315,11 +315,18 @@ length to check and avoids advancing two independent chunk iterators.
 ### D31: native resource limits
 
 The [release test](../../crates/bfv/tests/arithmetic.rs) measures V1
-commitment setup, a Small square, decoding,
+commitment setup, a Small square, decoding, [both distributions and
+recovery](../../crates/bfv/tests/arithmetic/sharing.rs),
 [C0, a complete deal, C3 and C6](../../crates/bfv/tests/arithmetic/witness.rs) on one
 thread. Use the pinned Rust toolchain, all features and default release flags on 64-bit
 Linux or macOS. Count allocation requests inside each operation and size
 caller scratch separately. Times and parallel jobs stay in [#25](https://github.com/theinterfold/plico/issues/25).
+
+The two distributions use fixed public draws and reuse one output matrix.
+Recovery imports ten full shares, selects and verifies the members, interpolates,
+decodes every coefficient and clears the phase. Its scratch covers weights,
+phase and decoder storage. The caller supplies the share rows and plaintext
+buffer. Neither check measures a random generator or wire conversion.
 
 C3 authenticates and prepares one recipient key. For each of six rows it
 fills the message, samples coins, computes the share root, authenticates

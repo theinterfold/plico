@@ -20,3 +20,7 @@ small-dealer.requests 0
 small-dealer.scratch-bytes 17825792
 small-dealer.factor-bytes 393216
 small-dealer.error-bytes 32768
+small-split.requests 0
+small-split.matrix-bytes 14942208
+small-recover.requests 0
+small-recover.scratch-bytes 1573616

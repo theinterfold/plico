@@ -382,6 +382,14 @@ mod witness;
     target_pointer_width = "64",
     any(target_os = "linux", target_os = "macos")
 ))]
+#[path = "arithmetic/sharing.rs"]
+mod sharing;
+
+#[cfg(all(
+    feature = "v1",
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
 #[test]
 #[cfg_attr(debug_assertions, ignore = "native release allocation counts")]
 fn native_resource_limits() {
@@ -440,6 +448,7 @@ fn native_resource_limits() {
         scratch.len() * 8,
     );
     witness::measure_rows(&mut observed);
+    sharing::measure_distributions(&mut observed);
     let limits = include_str!("../../../testing/native-limits.txt");
     assert!(observed == limits, "observed:\n{observed}limits:\n{limits}");
 }
